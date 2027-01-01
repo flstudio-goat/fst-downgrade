@@ -1,1 +1,82 @@
 
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.package }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            package: windows
+          - os: macos-15-intel
+            package: mac-intel
+          - os: macos-15
+            package: mac-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: cargo test
+      - name: Build release binary
+        run: cargo build --release
+      - name: Package Windows release
+        if: matrix.package == 'windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/fst-downgrade.exe dist/fst-downgrade-windows.exe
+      - name: Package macOS Intel release
+        if: matrix.package == 'mac-intel'
+        run: |
+          mkdir -p dist
+          tar -czf dist/fst-downgrade-mac-intel.tar.gz -C target/release fst-downgrade
+      - name: Package macOS Apple Silicon release
+        if: matrix.package == 'mac-arm'
+        run: |
+          mkdir -p dist
+          tar -czf dist/fst-downgrade-mac-arm.tar.gz -C target/release fst-downgrade
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.package }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -f dist/fst-downgrade-windows.exe
+          test -f dist/fst-downgrade-mac-intel.tar.gz
+          test -f dist/fst-downgrade-mac-arm.tar.gz
+          gh release create "$GITHUB_REF_NAME" \
+            dist/fst-downgrade-windows.exe \
+            dist/fst-downgrade-mac-intel.tar.gz \
+            dist/fst-downgrade-mac-arm.tar.gz \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes
