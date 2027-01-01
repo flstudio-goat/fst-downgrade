@@ -1,0 +1,379 @@
+use std::{env, fs, io::Write, path::{Path, PathBuf}, process};
+
+const EV_BUILD: u8 = 159;
+const EV_VERSION: u8 = 199;
+const USAGE: &str = "Użycie:
+  fst-downgrade --inspect PLIK.fst [--ref STARY.fst]
+  fst-downgrade --diff A.fst B.fst
+  fst-downgrade --target-version X.Y.Z.BUILD PLIK.fst [--ref STARY.fst] [--output NOWY.fst]
+
+Eksperymentalne (mogą wyzerować ustawienia):
+  --safe-strip       usuwa zdarzenia o ID, których nie ma w STARY.fst (wymaga --ref)
+  --strip 12,34      usuwa wskazane ID
+
+STARY.fst = preset z tymi samymi wtyczkami zapisany w Twoim FL.";
+
+// Tych ID nigdy nie usuwamy: sloty, wtyczki i ich stan, wersja.
+const PROTECTED: [u8; 7] = [98, EV_BUILD, EV_VERSION, 201, 203, 212, 213];
+
+type Res<T> = Result<T, String>;
+
+struct Event<'a> {
+    id: u8,
+    offset: usize,   // pozycja w pliku
+    raw: &'a [u8],   // całe zdarzenie: ID + długość + dane
+    data: &'a [u8],
+}
+
+struct Fst<'a> {
+    bytes: &'a [u8],
+    format: u16,
+    channels: u16,
+    ppq: u16,
+    len_pos: usize,  // pozycja pola długości FLdt
+    end: usize,      // koniec danych FLdt
+    events: Vec<Event<'a>>,
+}
+
+fn take(b: &[u8], pos: usize, n: usize) -> Res<&[u8]> {
+    pos.checked_add(n)
+        .and_then(|end| b.get(pos..end))
+        .ok_or_else(|| format!("Plik ucięty lub uszkodzony przy offsecie {pos}"))
+}
+fn u16le(b: &[u8]) -> u16 { u16::from_le_bytes([b[0], b[1]]) }
+fn u32le(b: &[u8]) -> u32 { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) }
+
+fn parse(bytes: &[u8]) -> Res<Fst<'_>> {
+    if take(bytes, 0, 4)? != b"FLhd" {
+        return Err("Brak nagłówka FLhd: to nie jest plik .fst/.flp".into());
+    }
+    let hlen = u32le(take(bytes, 4, 4)?) as usize;
+    if hlen < 6 { return Err("Za krótki chunk FLhd".into()); }
+    let h = take(bytes, 8, hlen)?;
+
+    let dt = 8 + hlen;
+    if take(bytes, dt, 4)? != b"FLdt" { return Err("Brak chunka FLdt".into()); }
+    let len = u32le(take(bytes, dt + 4, 4)?) as usize;
+    let start = dt + 8;
+    take(bytes, start, len)?;
+    let end = start + len;
+    let body = &bytes[..end];
+
+    let mut events = Vec::new();
+    let mut pos = start;
+    while pos < end {
+        let offset = pos;
+        let id = body[pos];
+        pos += 1;
+        let size = match id {
+            0..=63 => 1,
+            64..=127 => 2,
+            128..=191 => 4,
+            _ => {
+                // długość zmienna: 7 bitów na bajt, najmłodsze najpierw
+                let (mut size, mut shift) = (0u64, 0);
+                loop {
+                    let byte = take(body, pos, 1)?[0];
+                    pos += 1;
+                    size |= u64::from(byte & 0x7f) << shift;
+                    if byte & 0x80 == 0 { break; }
+                    shift += 7;
+                    if shift > 28 { return Err(format!("Błędna długość przy offsecie {offset}")); }
+                }
+                size as usize
+            }
+        };
+        let data = take(body, pos, size)?;
+        pos += size;
+        events.push(Event { id, offset, raw: &body[offset..pos], data });
+    }
+
+    Ok(Fst {
+        bytes,
+        format: u16le(&h[0..2]),
+        channels: u16le(&h[2..4]),
+        ppq: u16le(&h[4..6]),
+        len_pos: dt + 4,
+        end,
+        events,
+    })
+}
+
+fn is_utf16(d: &[u8]) -> bool {
+    d.len() >= 2 && d.len() % 2 == 0 && d[1] == 0
+}
+
+fn text(d: &[u8]) -> String {
+    let s = if is_utf16(d) {
+        let units: Vec<u16> = d.chunks_exact(2).map(u16le).collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(d).into_owned()
+    };
+    s.trim_end_matches('\0').escape_debug().to_string()
+}
+
+fn name(id: u8) -> &'static str {
+    match id {
+        EV_BUILD => "numer builda FL",
+        EV_VERSION => "wersja FL",
+        201 => "wtyczka (nazwa wewnętrzna)",
+        203 => "nazwa wyświetlana",
+        95 | 155 => "ikona",
+        98 => "numer slotu",
+        128 | 149 => "kolor",
+        147 => "wyjście miksera",
+        154 => "wejście miksera",
+        204 => "nazwa ścieżki",
+        212 => "ustawienia wrappera",
+        225 => "parametry miksera",
+        235 => "routing",
+        236 => "flagi ścieżki",
+        213 => "stan wtyczki",
+        _ => "",
+    }
+}
+
+fn preview(e: &Event) -> String {
+    match e.id {
+        0..=63 => e.data[0].to_string(),
+        64..=127 => u16le(e.data).to_string(),
+        128..=191 => u32le(e.data).to_string(),
+        EV_VERSION | 192..=197 | 201 | 203 | 204 => text(e.data),
+        _ => {
+            let hex: Vec<String> = e.data.iter().take(12).map(|b| format!("{b:02X}")).collect();
+            let mut s = hex.join(" ");
+            if e.id == 213 && e.data.len() >= 4 {
+                s += &format!("  (u32={})", u32le(e.data));
+            }
+            s
+        }
+    }
+}
+
+fn has_id(f: &Fst, id: u8) -> bool {
+    f.events.iter().any(|e| e.id == id)
+}
+
+/// Podejrzane = coś, co różni się od presetu zapisanego w starym FL.
+fn flag(e: &Event, reference: Option<&Fst>) -> String {
+    let Some(r) = reference else {
+        return if name(e.id).is_empty() { "?".into() } else { String::new() };
+    };
+    let same: Vec<&Event> = r.events.iter().filter(|x| x.id == e.id).collect();
+    if same.is_empty() {
+        "!! brak w STARY".into()
+    } else if e.id >= 192 && e.id != EV_VERSION && !matches!(e.id, 201 | 203 | 204)
+        && same.iter().all(|x| x.data.len() != e.data.len()) {
+        format!("! inna długość (STARY: {} B)", same[0].data.len())
+    } else {
+        String::new()
+    }
+}
+
+fn inspect(f: &Fst, reference: Option<&Fst>) {
+    println!("FLhd: format=0x{:02X} kanały={} ppq={}", f.format, f.channels, f.ppq);
+    println!("FLdt: {} B, {} zdarzeń\n", f.end - f.len_pos - 4, f.events.len());
+    println!("{:<4} {:<7} {:<4} {:>6}  opis / wartość", "nr", "offset", "id", "B");
+    for (i, e) in f.events.iter().enumerate() {
+        println!("{:<4} {:<7} {:<4} {:>6}  {} {}  {}",
+            i, e.offset, e.id, e.data.len(), name(e.id), preview(e), flag(e, reference));
+    }
+    if reference.is_none() {
+        println!("\n? = ID nieznane temu narzędziu (nie musi oznaczać nowego). Dodaj --ref, by porównać.");
+    }
+}
+
+/// Porównuje n-te wystąpienie danego ID w A z n-tym w B.
+fn diff(a: &Fst, b: &Fst) {
+    use std::collections::BTreeMap;
+    fn index<'f, 'a>(f: &'f Fst<'a>) -> BTreeMap<(u8, usize), &'f Event<'a>> {
+        let mut seen = [0usize; 256];
+        f.events.iter().map(|e| {
+            let n = seen[e.id as usize];
+            seen[e.id as usize] += 1;
+            ((e.id, n), e)
+        }).collect()
+    }
+    let (ma, mb) = (index(a), index(b));
+    let mut count = 0;
+    println!("--- różnice (A -> B) ---");
+    for (k, x) in &ma {
+        match mb.get(k) {
+            None => println!("- tylko A: id={} #{} {} B {}", k.0, k.1, x.data.len(), name(k.0)),
+            Some(y) if x.data != y.data => {
+                let at = x.data.iter().zip(y.data).position(|(p, q)| p != q)
+                    .unwrap_or(x.data.len().min(y.data.len()));
+                println!("~ id={} #{} {}: {} B -> {} B, pierwsza różnica w bajcie {at}\n    A: {}\n    B: {}",
+                    k.0, k.1, name(k.0), x.data.len(), y.data.len(), preview(x), preview(y));
+            }
+            _ => continue,
+        }
+        count += 1;
+    }
+    for (k, y) in &mb {
+        if !ma.contains_key(k) {
+            println!("+ tylko B: id={} #{} {} B {}", k.0, k.1, y.data.len(), name(k.0));
+            count += 1;
+        }
+    }
+    println!("Różnic: {count}");
+}
+
+fn varint(mut n: usize, out: &mut Vec<u8>) {
+    loop {
+        let byte = (n & 0x7f) as u8;
+        n >>= 7;
+        out.push(if n > 0 { byte | 0x80 } else { byte });
+        if n == 0 { break; }
+    }
+}
+
+fn parse_version(v: &str) -> Res<Vec<u32>> {
+    let parts: Result<Vec<u32>, _> = v.split('.').map(str::parse).collect();
+    match parts {
+        Ok(p) if (3..=4).contains(&p.len()) => Ok(p),
+        _ => Err(format!("Zła wersja '{v}', oczekiwane np. 20.8.4 albo 20.8.4.2576")),
+    }
+}
+
+fn convert(f: &Fst, target: &str, strip: &[u8]) -> Res<Vec<u8>> {
+    let parts = parse_version(target)?;
+    let mut body = Vec::new();
+    let mut found = false;
+
+    for e in &f.events {
+        if strip.contains(&e.id) {
+            println!("USUWAM: id={} ({} B) {}", e.id, e.data.len(), name(e.id));
+        } else if e.id == EV_VERSION {
+            found = true;
+            let mut data = Vec::new();
+            if is_utf16(e.data) {
+                for u in target.encode_utf16().chain([0]) { data.extend(u.to_le_bytes()); }
+            } else {
+                data.extend(target.bytes());
+                data.push(0);
+            }
+            println!("Wersja FL: {} -> {target}", text(e.data));
+            body.push(EV_VERSION);
+            varint(data.len(), &mut body);
+            body.extend(data);
+        } else if e.id == EV_BUILD && parts.len() == 4 {
+            println!("Build: {} -> {}", u32le(e.data), parts[3]);
+            body.push(EV_BUILD);
+            body.extend(parts[3].to_le_bytes());
+        } else {
+            body.extend_from_slice(e.raw);
+        }
+    }
+
+    if !found {
+        return Err("Brak zdarzenia wersji (ID 199): blokada wynika z czegoś innego, uruchom --inspect".into());
+    }
+    if parts.len() == 3 && has_id(f, EV_BUILD) {
+        eprintln!("Uwaga: build (ID 159) bez zmian, podaj wersję z 4 członami.");
+    }
+    if parts[0] < 12 {
+        eprintln!("Uwaga: FL starszy niż 12 może źle czytać teksty UTF-16 z nowszych plików.");
+    }
+
+    let len = u32::try_from(body.len()).map_err(|_| "Plik za duży".to_string())?;
+    let mut out = f.bytes[..f.len_pos].to_vec();
+    out.extend(len.to_le_bytes());
+    out.extend(body);
+    out.extend_from_slice(&f.bytes[f.end..]);
+    Ok(out)
+}
+
+fn default_output(input: &Path) -> PathBuf {
+    let stem = input.file_stem().unwrap_or_default().to_string_lossy();
+    input.with_file_name(format!("{stem}_downgraded.fst"))
+}
+
+fn read(path: &Path) -> Res<Vec<u8>> {
+    fs::read(path).map_err(|e| format!("Nie mogę odczytać {}: {e}", path.display()))
+}
+
+fn run() -> Res<()> {
+    let (mut files, mut output, mut target, mut reference) = (Vec::new(), None, None, None);
+    let (mut show, mut compare, mut safe) = (false, false, false);
+    let mut strip: Vec<u8> = Vec::new();
+    let mut args = env::args_os().skip(1);
+    while let Some(a) = args.next() {
+        match a.to_str() {
+            Some("--inspect") => show = true,
+            Some("--diff") => compare = true,
+            Some("--safe-strip") => safe = true,
+            Some("--strip") => {
+                let v = args.next().and_then(|v| v.into_string().ok()).ok_or(USAGE)?;
+                for part in v.split(',') {
+                    let id: u8 = part.trim().parse().map_err(|_| format!("Złe ID: {part}"))?;
+                    if PROTECTED.contains(&id) { return Err(format!("ID {id} jest chronione")); }
+                    strip.push(id);
+                }
+            }
+            Some("--ref") => reference = Some(PathBuf::from(args.next().ok_or(USAGE)?)),
+            Some("--target-version") => {
+                let v = args.next().ok_or(USAGE)?;
+                target = Some(v.into_string().map_err(|_| USAGE)?);
+            }
+            Some("--output") => output = Some(PathBuf::from(args.next().ok_or(USAGE)?)),
+            Some("-h" | "--help") => { println!("{USAGE}"); return Ok(()); }
+            Some(s) if s.starts_with('-') => return Err(USAGE.into()),
+            _ => files.push(PathBuf::from(a)),
+        }
+    }
+    if files.len() != if compare { 2 } else { 1 } { return Err(USAGE.into()); }
+    if !compare && !show && target.is_none() { return Err(USAGE.into()); }
+    if safe && reference.is_none() { return Err("--safe-strip wymaga --ref STARY.fst".into()); }
+    if (safe || !strip.is_empty()) && target.is_none() {
+        return Err("Usuwanie działa tylko z --target-version".into());
+    }
+
+    let bytes = read(&files[0])?;
+    let fst = parse(&bytes)?;
+    if compare {
+        let other = read(&files[1])?;
+        diff(&fst, &parse(&other)?);
+        return Ok(());
+    }
+
+    let ref_bytes = reference.as_deref().map(read).transpose()?;
+    let reference = ref_bytes.as_deref().map(parse).transpose()?;
+    if show { inspect(&fst, reference.as_ref()); }
+
+    let Some(t) = target else { return Ok(()) };
+    if let Some(r) = &reference {
+        for e in &fst.events {
+            let mark = flag(e, Some(r));
+            if !mark.is_empty() {
+                eprintln!("Ryzyko invalid data: id={} {} {mark}", e.id, name(e.id));
+            }
+        }
+        if safe {
+            strip.extend(fst.events.iter().map(|e| e.id)
+                .filter(|&id| !has_id(r, id) && !PROTECTED.contains(&id)));
+        }
+    }
+    if !strip.is_empty() {
+        eprintln!("EKSPERYMENT: usuwanie zdarzeń może wyzerować część ustawień. Testuj w pustym projekcie.");
+    }
+
+    let new = convert(&fst, &t, &strip)?;
+    let result = parse(&new)?; // kontrola spójności przed zapisem
+    diff(&fst, &result);
+    let out = output.unwrap_or_else(|| default_output(&files[0]));
+    // create_new: nigdy nie nadpisuje istniejącego pliku
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&out)
+        .map_err(|e| format!("Nie mogę utworzyć {}: {e}", out.display()))?;
+    file.write_all(&new).map_err(|e| format!("Błąd zapisu: {e}"))?;
+    println!("Zapisano: {}", out.display());
+    Ok(())
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("{e}");
+        process::exit(1);
+    }
+}
