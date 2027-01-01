@@ -29,7 +29,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test
         run: cargo test
+      - name: Build macOS Intel release binary
+        if: matrix.package == 'mac-intel'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "10.12"
+        run: cargo build --release
       - name: Build release binary
+        if: matrix.package != 'mac-intel'
         run: cargo build --release
       - name: Package Windows release
         if: matrix.package == 'windows'
@@ -66,7 +72,7 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
-      - name: Create GitHub release
+      - name: Create or update GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -74,9 +80,17 @@ jobs:
           test -f dist/fst-downgrade-windows.exe
           test -f dist/fst-downgrade-mac-intel.tar.gz
           test -f dist/fst-downgrade-mac-arm.tar.gz
-          gh release create "$GITHUB_REF_NAME" \
-            dist/fst-downgrade-windows.exe \
-            dist/fst-downgrade-mac-intel.tar.gz \
-            dist/fst-downgrade-mac-arm.tar.gz \
-            --title "$GITHUB_REF_NAME" \
-            --generate-notes
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" \
+              dist/fst-downgrade-windows.exe \
+              dist/fst-downgrade-mac-intel.tar.gz \
+              dist/fst-downgrade-mac-arm.tar.gz \
+              --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              dist/fst-downgrade-windows.exe \
+              dist/fst-downgrade-mac-intel.tar.gz \
+              dist/fst-downgrade-mac-arm.tar.gz \
+              --title "$GITHUB_REF_NAME" \
+              --generate-notes
+          fi
