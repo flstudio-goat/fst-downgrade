@@ -45,13 +45,40 @@ test('profiles report unfamiliar plugins and may supply learned wrapper chunk ID
   };
   const result = FST.convert(wrapperPreset(12, [99]), '20.8.3.1574', profile);
   assert.equal(result.wrappersFixed, 1);
-  assert.equal(result.plugins[0].status, 'ok');
+  assert.equal(result.plugins[0].status, 'ready');
   const noWrapper = FST.convert(wrapperPreset(12, [99]), '20.8.3.1574', {
     known_event_ids: { 159: true, 199: true, 201: true, 203: true, 213: true },
     wrapper_chunk_ids: [], plugins: {}
   });
   assert.equal(noWrapper.plugins[0].status, 'missing');
   assert.equal(noWrapper.wrappersFixed, 0);
+});
+
+test('plugin report uses ready, may_reset, missing, and unknown states with explanations', () => {
+  const readyProfile = {
+    known_event_ids: { 159: true, 199: true, 201: true, 203: true, 213: true },
+    wrapper_chunk_ids: [1, 2],
+    plugins: { 'Fruity Wrapper': { name: 'Fruity Wrapper', settings_version: 12 } }
+  };
+  const ready = FST.convert(wrapperPreset(12, [1]), '20.8.3.1574', readyProfile).plugins[0];
+  assert.equal(ready.status, 'ready');
+  assert.match(ready.note, /not guaranteed/);
+
+  const newerProfile = JSON.parse(JSON.stringify(readyProfile));
+  newerProfile.plugins['Fruity Wrapper'].settings_version = 10;
+  const mayReset = FST.convert(wrapperPreset(12, [1]), '20.8.3.1574', newerProfile).plugins[0];
+  assert.equal(mayReset.status, 'may_reset');
+  assert.match(mayReset.note, /may reset or fail/);
+
+  const missing = FST.convert(wrapperPreset(12, [1]), '20.8.3.1574', {
+    known_event_ids: {}, wrapper_chunk_ids: [], plugins: {}
+  }).plugins[0];
+  assert.equal(missing.status, 'missing');
+  assert.match(missing.note, /not observed/);
+
+  const unknown = FST.convert(wrapperPreset(12, [1]), '20.8.3.1574').plugins[0];
+  assert.equal(unknown.status, 'unknown');
+  assert.match(unknown.note, /unknown/);
 });
 
 test('web profile learning emits the CLI JSON schema', () => {

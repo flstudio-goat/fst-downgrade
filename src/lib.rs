@@ -420,25 +420,25 @@ fn collect_plugins(
             None => {
                 plugin.status = "unknown".into();
                 plugin.note =
-                    "No learned FL Studio profile loaded; plugin availability is unknown.".into();
+                    "No learned target profile is loaded, so availability and settings compatibility are unknown.".into();
             }
             Some(profile) => match profile.plugins.get(&plugin.internal) {
                 None => {
                     plugin.status = "missing".into();
-                    plugin.note = format!("{} was not found in the learned FL Studio presets; it may be a third-party plugin.", plugin.name);
+                    plugin.note = format!("{} was not observed in the learned target presets; it may be unavailable or a third-party plugin.", plugin.name);
                 }
                 Some(known) => match (plugin.settings_version, known.settings_version) {
                     (Some(actual), Some(maximum)) if actual > maximum => {
-                        plugin.status = "warn".into();
+                        plugin.status = "may_reset".into();
                         plugin.note = format!("Settings format {actual} is newer than the learned format {maximum}; settings may reset or fail to load.");
                     }
                     (None, _) => {
-                        plugin.status = "warn".into();
+                        plugin.status = "may_reset".into();
                         plugin.note = "Could not read the plugin settings version.".into();
                     }
                     _ => {
-                        plugin.status = "ok".into();
-                        plugin.note = "Plugin and settings format were observed in the learned FL Studio presets.".into();
+                        plugin.status = "ready".into();
+                        plugin.note = "This plugin and settings format were observed in the learned target presets; loading is not guaranteed.".into();
                     }
                 },
             },
@@ -1147,6 +1147,41 @@ mod tests {
                 "event {id} was removed"
             );
         }
+    }
+
+    #[test]
+    fn plugin_reports_use_the_four_documented_states() {
+        let bytes = fixture();
+        let report = |profile: Option<Profile>| {
+            convert(&bytes, "20.8.3.1574", profile.as_ref())
+                .unwrap()
+                .plugins
+                .remove(0)
+        };
+        assert_eq!(report(None).status, "unknown");
+
+        let mut profile = Profile {
+            schema_version: 1,
+            ..Profile::default()
+        };
+        profile.plugins.insert(
+            "Fruity Parametric EQ 2".into(),
+            PluginProfile {
+                internal: "Fruity Parametric EQ 2".into(),
+                name: "Fruity Parametric EQ 2".into(),
+                settings_version: Some(7),
+                presets: 1,
+            },
+        );
+        assert_eq!(report(Some(profile.clone())).status, "may_reset");
+        profile
+            .plugins
+            .get_mut("Fruity Parametric EQ 2")
+            .unwrap()
+            .settings_version = Some(8);
+        assert_eq!(report(Some(profile.clone())).status, "ready");
+        profile.plugins.clear();
+        assert_eq!(report(Some(profile)).status, "missing");
     }
 
     #[test]

@@ -128,20 +128,20 @@
     for (i = 0; i < plugins.length; i++) {
       plugin = plugins[i];
       if (!profile) {
-        plugin.note = 'No learned FL Studio profile loaded; plugin availability is unknown.';
+        plugin.note = 'No learned target profile is loaded, so availability and settings compatibility are unknown.';
       } else if (!profile.plugins || !profile.plugins[plugin.internal]) {
         plugin.status = 'missing';
-        plugin.note = plugin.name + ' was not found in the learned FL Studio presets; it may be a third-party plugin.';
+        plugin.note = plugin.name + ' was not observed in the learned target presets; it may be unavailable or a third-party plugin.';
       } else {
         var maxVersion = profile.plugins[plugin.internal].settings_version;
         if (plugin.settingsVersion === null) {
-          plugin.status = 'warn'; plugin.note = 'Could not read the plugin settings version.';
+          plugin.status = 'may_reset'; plugin.note = 'Could not read the plugin settings version.';
         } else if (maxVersion !== null && maxVersion !== undefined && plugin.settingsVersion > maxVersion) {
-          plugin.status = 'warn';
+          plugin.status = 'may_reset';
           plugin.note = 'Settings format ' + plugin.settingsVersion + ' is newer than the learned format ' + maxVersion + '; settings may reset or fail to load.';
         } else {
-          plugin.status = 'ok';
-          plugin.note = 'Plugin and settings format were observed in the learned FL Studio presets.';
+          plugin.status = 'ready';
+          plugin.note = 'This plugin and settings format were observed in the learned target presets; loading is not guaranteed.';
         }
       }
     }

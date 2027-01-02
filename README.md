@@ -67,6 +67,7 @@ The page uses browser APIs available in macOS 10.13-era browsers. Folder selecti
 - When downgrading across FL major versions, the tool retains the existing legacy cleanup for events 28, 37, 41, and 42.
 - Fruity Wrapper settings v11/v12 are relabelled v10 only when every chunk is known to the loaded profile (or the built-in conservative chunk set) and the chunk stream is well-formed. Unknown or malformed chunks are retained with a warning.
 - Without a learned profile, the tool retains unknown events and reports plugin compatibility as unknown. With a profile, events not observed in the profile may be removed, except events 98, 159, 199, 201, 203, 212, and 213, which are always preserved.
+- Plugin reports use **ready** (observed in the target profile, not guaranteed), **may reset** (settings are newer or unreadable), **missing** (not observed in the profile), and **unknown** (no profile); each status includes an explanation.
 - The tool does not translate arbitrary plugin settings, install missing plugins, or prove that a preset will sound identical. A profile is evidence about presets found during scanning, not a guarantee of compatibility.
 - It is not affiliated with Image-Line.
 

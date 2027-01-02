@@ -251,8 +251,13 @@ fn run_conversion(args: Args) -> Result<()> {
             }
             let conversion = convert(&bytes, target, profile.as_ref())?;
             for plugin in &conversion.plugins {
-                if plugin.status != "ok" {
-                    eprintln!("  {}: {} — {}", plugin.status, plugin.name, plugin.note);
+                if plugin.status != "ready" {
+                    eprintln!(
+                        "  {}: {} — {}",
+                        plugin.status.replace('_', " "),
+                        plugin.name,
+                        plugin.note
+                    );
                 }
             }
             for warning in &conversion.warnings {

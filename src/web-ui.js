@@ -116,7 +116,7 @@
     for (i = 0; i < result.plugins.length; i++) {
       var plugin = result.plugins[i];
       var row = text(card, 'div', '', 'plugin');
-      text(row, 'span', plugin.status + ' · ' + plugin.name, 'badge ' + plugin.status);
+      text(row, 'span', plugin.status.replace(/_/g, ' ') + ' · ' + plugin.name, 'badge ' + plugin.status);
       if (plugin.note) text(row, 'p', plugin.note);
     }
     for (i = 0; i < result.warnings.length; i++) text(card, 'p', result.warnings[i], 'notice');
