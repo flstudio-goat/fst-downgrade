@@ -28,7 +28,7 @@
     if (data.length >= 2 && data.length % 2 === 0 && data[1] === 0) {
       for (i = 0; i + 1 < data.length; i += 2) s += String.fromCharCode(data[i] | data[i + 1] << 8);
     } else if (typeof TextDecoder !== 'undefined') {
-      s = new TextDecoder('utf-8').decode(data);
+      s = new TextDecoder('utf-8').decode(data instanceof Uint8Array ? data : new Uint8Array(data));
     } else {
       for (i = 0; i < data.length; i++) s += String.fromCharCode(data[i]);
     }
@@ -107,6 +107,15 @@
   }
   function readString(bytes, event) {
     return decodeText(bytes.subarray(event.dataStart, event.dataEnd));
+  }
+  function describeEventData(id, data) {
+    if (id < 64 && data.length) return String(data[0]);
+    if (id < 128 && data.length >= 2) return String(data[0] | data[1] << 8);
+    if (id < 192 && data.length >= 4) return String(u32(data, 0));
+    if (id === 199 || id === 201 || id === 203) return decodeText(data);
+    var hex = [], i;
+    for (i = 0; i < Math.min(12, data.length); i++) hex.push(('0' + data[i].toString(16)).slice(-2).toUpperCase());
+    return data.length + ' bytes [' + hex.join(' ') + (data.length > 12 ? ' …' : '') + ']';
   }
   function knownPluginEvents(preset, bytes, profile) {
     var plugins = [], current = null, i, event, internal, plugin;
@@ -283,7 +292,7 @@
     var kind = preset.format === 48 || preset.format === 32 ? 'plugin' : preset.format === 64 ? 'mixer' : 'preset';
     if (!needsChange) return {
       output: input.slice(), fromVersion: from, toVersion: from, kind: kind, plugins: plugins,
-      removedIds: [], wrappersFixed: 0, settingsFixed: 0, warnings: [], changed: false
+      removedIds: [], changes: [], wrappersFixed: 0, settingsFixed: 0, warnings: [], changed: false
     };
 
     var wrapperIds = {};
@@ -292,7 +301,7 @@
       wrapperIds = {};
       for (i = 0; i < profile.wrapper_chunk_ids.length; i++) wrapperIds[profile.wrapper_chunk_ids[i]] = true;
     }
-    var body = [], removed = {}, warnings = [], wrappersFixed = 0, settingsFixed = 0, foundVersion = false;
+    var body = [], removed = {}, changes = [], warnings = [], wrappersFixed = 0, settingsFixed = 0, foundVersion = false;
     if (targetVersion[0] < 12) warnings.push('Targets older than FL 12 may not read UTF-16 text from newer presets.');
     if (targetVersion.length === 3) {
       for (i = 0; i < preset.events.length; i++) if (preset.events[i].id === 159) {
@@ -304,18 +313,35 @@
     var versionIsUtf16 = versionData.length >= 2 && versionData.length % 2 === 0 && versionData[1] === 0;
     for (i = 0; i < preset.events.length; i++) {
       e = preset.events[i];
-      if (legacyStrip && LEGACY_STRIP[e.id]) { removed[e.id] = true; continue; }
-      if (isPre24 && e.id === 169) { removed[169] = true; continue; }
+      if (legacyStrip && LEGACY_STRIP[e.id]) {
+        removed[e.id] = true;
+        changes.push({ event_index: i, event_id: e.id, action: 'removed', before: describeEventData(e.id, bytes.subarray(e.dataStart, e.dataEnd)), after: null });
+        continue;
+      }
+      if (isPre24 && e.id === 169) {
+        removed[169] = true;
+        changes.push({ event_index: i, event_id: e.id, action: 'removed', before: describeEventData(e.id, bytes.subarray(e.dataStart, e.dataEnd)), after: null });
+        continue;
+      }
       if (profile && profile.known_event_ids && !profile.known_event_ids[e.id] && !PROTECTED[e.id]) {
-        removed[e.id] = true; continue;
+        removed[e.id] = true;
+        changes.push({ event_index: i, event_id: e.id, action: 'removed', before: describeEventData(e.id, bytes.subarray(e.dataStart, e.dataEnd)), after: null });
+        continue;
       }
       if (e.id === 199) {
         foundVersion = true;
+        var beforeVersion = describeEventData(e.id, bytes.subarray(e.dataStart, e.dataEnd));
+        var afterVersion = describeEventData(e.id, encodeText(target, versionIsUtf16));
+        if (beforeVersion !== afterVersion) changes.push({ event_index: i, event_id: e.id, action: 'changed', before: beforeVersion, after: afterVersion });
         body.push(199);
         var vd = encodeText(target, versionIsUtf16);
         var lens = []; varint(vd.length, lens);
         body = body.concat(lens, vd);
       } else if (e.id === 159 && targetVersion.length === 4) {
+        var beforeBuild = describeEventData(e.id, bytes.subarray(e.dataStart, e.dataEnd));
+        var buildData = [targetVersion[3] & 255, targetVersion[3] >>> 8 & 255, targetVersion[3] >>> 16 & 255, targetVersion[3] >>> 24 & 255];
+        var afterBuild = describeEventData(e.id, buildData);
+        if (beforeBuild !== afterBuild) changes.push({ event_index: i, event_id: e.id, action: 'changed', before: beforeBuild, after: afterBuild });
         body.push(159, targetVersion[3] & 255, targetVersion[3] >>> 8 & 255, targetVersion[3] >>> 16 & 255, targetVersion[3] >>> 24 & 255);
       } else if (e.id === 213) {
         var raw = Array.prototype.slice.call(bytes.subarray(e.start, e.end));
@@ -330,6 +356,13 @@
           if (wrapperKnown(stateData, wrapperIds)) { setU32(raw, valueAt, 10); wrappersFixed++; }
           else warnings.push('Fruity Wrapper v11/v12 contains unknown or malformed chunks; version was not relabelled.');
         }
+        if (raw.some(function (byte, index) { return byte !== bytes[e.start + index]; })) {
+          changes.push({
+            event_index: i, event_id: e.id, action: 'changed',
+            before: describeEventData(e.id, stateData),
+            after: describeEventData(e.id, raw.slice(valueAt))
+          });
+        }
         body = body.concat(raw);
       } else {
         body = body.concat(Array.prototype.slice.call(bytes.subarray(e.start, e.end)));
@@ -343,7 +376,7 @@
     var removedIds = Object.keys(removed).map(Number).sort(function (a, b) { return a - b; });
     return {
       output: new Uint8Array(out), fromVersion: from, toVersion: target, kind: kind,
-      plugins: plugins, removedIds: removedIds, wrappersFixed: wrappersFixed,
+      plugins: plugins, removedIds: removedIds, changes: changes, wrappersFixed: wrappersFixed,
       settingsFixed: settingsFixed, warnings: warnings, changed: true
     };
   }

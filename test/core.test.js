@@ -14,6 +14,11 @@ test('FL 25 EQ2 fixture targets FL 20.8.3, drops event 169, and relabels known v
   assert.equal(result.fromVersion, '25.1.6.4997');
   assert.equal(result.toVersion, '20.8.3.1574');
   assert.deepEqual(result.removedIds, [28, 169]);
+  assert.deepEqual(result.changes.map((change) => [change.event_index, change.event_id, change.action]), [
+    [0, 199, 'changed'], [1, 159, 'changed'], [2, 169, 'removed'], [3, 28, 'removed'], [5, 213, 'changed']
+  ]);
+  assert.equal(result.changes[0].before, '25.1.6.4997');
+  assert.equal(result.changes[0].after, '20.8.3.1574');
   assert.equal(result.settingsFixed, 1);
   const parsed = FST.parse(result.output);
   assert.equal(parsed.events.some((event) => event.id === 169), false);

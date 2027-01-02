@@ -42,6 +42,9 @@
       noPresets: 'No .fst files selected', convert: 'converted', keep: 'unchanged',
       downloadPreset: 'Download converted preset', downloadOriginal: 'Download preset',
       removed: 'Removed event IDs: ', failedBadge: 'failed',
+      eventChanges: 'Before / after events', noEventChanges: 'No event changes',
+      eventLabel: 'Event ', eventId: ' · ID ', removedEvent: 'removed',
+      arrow: ' → ',
       status_ready: 'ready', status_may_reset: 'may reset', status_missing: 'missing', status_unknown: 'unknown',
       ready: 'Plugin and observed settings format appear compatible, but loading is not guaranteed.',
       may_reset: 'Settings may reset or fail to load in the target FL version.',
@@ -69,6 +72,9 @@
       noPresets: 'Nie wybrano plików .fst', convert: 'przekonwertowano', keep: 'bez zmian',
       downloadPreset: 'Pobierz przekonwertowany preset', downloadOriginal: 'Pobierz preset',
       removed: 'Usunięte identyfikatory zdarzeń: ', failedBadge: 'błąd',
+      eventChanges: 'Zdarzenia przed / po', noEventChanges: 'Brak zmian zdarzeń',
+      eventLabel: 'Zdarzenie ', eventId: ' · ID ', removedEvent: 'usunięto',
+      arrow: ' → ',
       status_ready: 'gotowe', status_may_reset: 'może zresetować', status_missing: 'brak', status_unknown: 'nieznany',
       ready: 'Wtyczka i format ustawień zaobserwowano jako zgodne; wczytanie nie jest gwarantowane.',
       may_reset: 'Ustawienia mogą zostać zresetowane lub nie wczytać się w docelowej wersji FL.',
@@ -185,6 +191,18 @@
     text(card, 'span', result.changed ? tr('convert') : tr('keep'), 'badge ' + (result.changed ? 'may_reset' : 'ready'));
     text(card, 'span', 'FL ' + result.fromVersion + ' → ' + result.toVersion, 'badge');
     if (result.removedIds.length) text(card, 'span', tr('removed') + result.removedIds.join(', '), 'badge may_reset');
+    var changesPanel = text(card, 'details', '', 'event-diff');
+    text(changesPanel, 'summary', tr('eventChanges') + ' (' + result.changes.length + ')');
+    if (!result.changes.length) {
+      text(changesPanel, 'p', tr('noEventChanges'));
+    } else {
+      var changeList = document.createElement('ul');
+      result.changes.forEach(function (change) {
+        var after = change.after === null ? tr('removedEvent') : change.after;
+        text(changeList, 'li', tr('eventLabel') + change.event_index + tr('eventId') + change.event_id + ': ' + change.before + tr('arrow') + after);
+      });
+      changesPanel.appendChild(changeList);
+    }
     var i;
     for (i = 0; i < result.plugins.length; i++) {
       var plugin = result.plugins[i];

@@ -56,7 +56,7 @@ On macOS and Windows, `--check-plugins` scans common system and user plugin fold
 
 ## Offline web app
 
-Open [`index.html`](index.html) directly in a browser. It is a single-file app: there are no external scripts, fonts, services, or uploads. Switch the interface between English and Polish, drag in `.fst` files or a folder, select an optional learned profile, and download converted presets individually or together as a ZIP. The target FL version, interface language, and saved profile are remembered in that browser's local storage.
+Open [`index.html`](index.html) directly in a browser. It is a single-file app: there are no external scripts, fonts, services, or uploads. Switch the interface between English and Polish, drag in `.fst` files or a folder, select an optional learned profile, inspect each preset's before/after event changes, and download converted presets individually or together as a ZIP. The target FL version, interface language, and saved profile are remembered in that browser's local storage.
 
 The page uses browser APIs available in macOS 10.13-era browsers. Folder selection and folder drag-and-drop depend on browser support; individual `.fst` selection remains available. No browser compatibility matrix has been verified on physical macOS 10.13 systems.
 

@@ -367,10 +367,47 @@ pub struct Conversion {
     pub kind: &'static str,
     pub plugins: Vec<Plugin>,
     pub removed_ids: Vec<u8>,
+    pub changes: Vec<EventChange>,
     pub wrappers_fixed: usize,
     pub settings_fixed: usize,
     pub warnings: Vec<String>,
     pub changed: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventChange {
+    pub event_index: usize,
+    pub event_id: u8,
+    pub action: &'static str,
+    pub before: String,
+    pub after: Option<String>,
+}
+
+fn describe_event_data(id: u8, data: &[u8]) -> String {
+    match id {
+        0..=63 if !data.is_empty() => format!("{}", data[0]),
+        64..=127 if data.len() >= 2 => {
+            format!("{}", u16::from_le_bytes([data[0], data[1]]))
+        }
+        128..=191 if data.len() >= 4 => {
+            format!("{}", u32::from_le_bytes(data[..4].try_into().unwrap()))
+        }
+        199 | 201 | 203 => decode_text(data),
+        _ => {
+            let hex = data
+                .iter()
+                .take(12)
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!(
+                "{} bytes [{}{}]",
+                data.len(),
+                hex,
+                if data.len() > 12 { " …" } else { "" }
+            )
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -685,6 +722,7 @@ pub fn convert(bytes: &[u8], target: &str, profile: Option<&Profile>) -> Result<
             kind,
             plugins: plugins_with_states.into_iter().map(|p| p.0).collect(),
             removed_ids: vec![],
+            changes: vec![],
             wrappers_fixed: 0,
             settings_fixed: 0,
             warnings,
@@ -696,13 +734,28 @@ pub fn convert(bytes: &[u8], target: &str, profile: Option<&Profile>) -> Result<
         && version_event.unwrap().data(bytes).len() & 1 == 0;
     let mut body = Vec::new();
     let mut found_version = false;
+    let mut changes = Vec::new();
     for (i, event) in preset.events.iter().enumerate() {
         if legacy_strip && LEGACY_STRIP_EVENTS.contains(&event.id) {
             remove.insert(event.id);
+            changes.push(EventChange {
+                event_index: i,
+                event_id: event.id,
+                action: "removed",
+                before: describe_event_data(event.id, event.data(bytes)),
+                after: None,
+            });
             continue;
         }
         if event.id == 169 && fix_eq {
             remove.insert(event.id);
+            changes.push(EventChange {
+                event_index: i,
+                event_id: event.id,
+                action: "removed",
+                before: describe_event_data(event.id, event.data(bytes)),
+                after: None,
+            });
             continue;
         }
         if let Some(known) = profile_events {
@@ -711,6 +764,13 @@ pub fn convert(bytes: &[u8], target: &str, profile: Option<&Profile>) -> Result<
                     continue;
                 }
                 remove.insert(event.id);
+                changes.push(EventChange {
+                    event_index: i,
+                    event_id: event.id,
+                    action: "removed",
+                    before: describe_event_data(event.id, event.data(bytes)),
+                    after: None,
+                });
                 continue;
             }
         }
@@ -718,13 +778,36 @@ pub fn convert(bytes: &[u8], target: &str, profile: Option<&Profile>) -> Result<
             199 => {
                 found_version = true;
                 let data = encode_text(target, version_utf16);
+                let before = describe_event_data(event.id, event.data(bytes));
+                let after = describe_event_data(event.id, &data);
+                if before != after {
+                    changes.push(EventChange {
+                        event_index: i,
+                        event_id: event.id,
+                        action: "changed",
+                        before,
+                        after: Some(after),
+                    });
+                }
                 body.push(199);
                 put_varint(data.len(), &mut body);
                 body.extend(data);
             }
             159 if target_parts.len() == 4 => {
+                let data = target_parts[3].to_le_bytes();
+                let before = describe_event_data(event.id, event.data(bytes));
+                let after = describe_event_data(event.id, &data);
+                if before != after {
+                    changes.push(EventChange {
+                        event_index: i,
+                        event_id: event.id,
+                        action: "changed",
+                        before,
+                        after: Some(after),
+                    });
+                }
                 body.push(159);
-                body.extend(target_parts[3].to_le_bytes());
+                body.extend(data);
             }
             213 => {
                 let data = event.data(bytes);
@@ -758,6 +841,18 @@ pub fn convert(bytes: &[u8], target: &str, profile: Option<&Profile>) -> Result<
                         }
                     }
                 }
+                if raw.as_slice() != event.raw(bytes) {
+                    changes.push(EventChange {
+                        event_index: i,
+                        event_id: event.id,
+                        action: "changed",
+                        before: describe_event_data(event.id, data),
+                        after: Some(describe_event_data(
+                            event.id,
+                            &raw[raw.len() - data.len()..],
+                        )),
+                    });
+                }
                 body.extend(raw);
             }
             _ => body.extend(event.raw(bytes)),
@@ -780,6 +875,7 @@ pub fn convert(bytes: &[u8], target: &str, profile: Option<&Profile>) -> Result<
         kind,
         plugins: plugins_with_states.into_iter().map(|p| p.0).collect(),
         removed_ids: remove.into_iter().collect(),
+        changes,
         wrappers_fixed,
         settings_fixed,
         warnings,
@@ -1199,6 +1295,22 @@ mod tests {
         let bytes = fixture();
         let result = convert(&bytes, "20.8.3.1574", None).unwrap();
         assert_eq!(result.removed_ids, vec![28, 169]);
+        assert_eq!(
+            result
+                .changes
+                .iter()
+                .map(|change| (change.event_index, change.event_id, change.action))
+                .collect::<Vec<_>>(),
+            vec![
+                (0, 199, "changed"),
+                (1, 159, "changed"),
+                (2, 169, "removed"),
+                (3, 28, "removed"),
+                (5, 213, "changed")
+            ]
+        );
+        assert_eq!(result.changes[0].before, "25.1.6.4997");
+        assert_eq!(result.changes[0].after.as_deref(), Some("20.8.3.1574"));
         assert_eq!(result.settings_fixed, 1);
         let output = parse(&result.output).unwrap();
         assert!(!output.events.iter().any(|e| e.id == 169));
