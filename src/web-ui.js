@@ -249,42 +249,7 @@
   drop.addEventListener('keydown', function (event) {
     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); input.click(); }
   });
-  function crc32(bytes) {
-    var crc = -1, i, j;
-    for (i = 0; i < bytes.length; i++) {
-      crc ^= bytes[i];
-      for (j = 0; j < 8; j++) crc = (crc >>> 1) ^ (-(crc & 1) & 0xedb88320);
-    }
-    return (crc ^ -1) >>> 0;
-  }
-  function zip(files) {
-    var local = [], central = [], offset = 0, i;
-    function u16(a, n) { a.push(n & 255, n >>> 8 & 255); }
-    function u32(a, n) { a.push(n & 255, n >>> 8 & 255, n >>> 16 & 255, n >>> 24 & 255); }
-    function utf8(s) {
-      if (window.TextEncoder) return Array.prototype.slice.call(new TextEncoder().encode(s));
-      var encoded = unescape(encodeURIComponent(s)), out = [], i;
-      for (i = 0; i < encoded.length; i++) out.push(encoded.charCodeAt(i));
-      return out;
-    }
-    for (i = 0; i < files.length; i++) {
-      var name = utf8(files[i].name), data = Array.prototype.slice.call(files[i].data), crc = crc32(data);
-      var lh = [80,75,3,4]; u16(lh, 20); u16(lh, 0x0800); u16(lh, 0); u16(lh, 0); u16(lh, 0);
-      u32(lh, crc); u32(lh, data.length); u32(lh, data.length); u16(lh, name.length); u16(lh, 0);
-      local.push(new Uint8Array(lh.concat(name, data)));
-      var ch = [80,75,1,2]; u16(ch, 20); u16(ch, 20); u16(ch, 0x0800); u16(ch, 0); u16(ch, 0); u16(ch, 0);
-      u32(ch, crc); u32(ch, data.length); u32(ch, data.length); u16(ch, name.length); u16(ch, 0); u16(ch, 0);
-      u16(ch, 0); u16(ch, 0); u32(ch, 0); u32(ch, offset);
-      central.push(new Uint8Array(ch.concat(name)));
-      offset += lh.length + name.length + data.length;
-    }
-    var directorySize = 0;
-    for (i = 0; i < central.length; i++) directorySize += central[i].length;
-    var end = [80,75,5,6]; u16(end, 0); u16(end, 0); u16(end, files.length); u16(end, files.length);
-    u32(end, directorySize); u32(end, offset); u16(end, 0);
-    return new Blob(local.concat(central, [new Uint8Array(end)]), { type: 'application/zip' });
-  }
   allButton.addEventListener('click', function () {
-    if (outputs.length) download('fst-downgrade.zip', zip(outputs), 'application/zip');
+    if (outputs.length) download('fst-downgrade.zip', FstDowngrade.zip(outputs), 'application/zip');
   });
 }());

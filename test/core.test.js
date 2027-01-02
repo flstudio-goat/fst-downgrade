@@ -66,6 +66,22 @@ test('web profile learning emits the CLI JSON schema', () => {
   }]);
 });
 
+test('download-all ZIP preserves preset folder paths and bytes', () => {
+  const first = Buffer.from(newerEq2());
+  const second = Buffer.from([1, 2, 3, 4]);
+  const zip = Buffer.from(FST.zip([
+    { name: 'chain_downgraded.fst', archiveName: 'FL Presets/Vocals/chain_downgraded.fst', data: first },
+    { name: 'Bass.fst', archiveName: 'FL Presets/Bass/Bass.fst', data: second }
+  ]));
+  const entries = readStoredZip(zip);
+  assert.deepEqual(entries.map((entry) => entry.name), [
+    'FL Presets/Vocals/chain_downgraded.fst',
+    'FL Presets/Bass/Bass.fst'
+  ]);
+  assert.deepEqual(entries.map((entry) => entry.data), [first, second]);
+  assert.throws(() => FST.zip([{ name: '../outside.fst', data: first }]), /Invalid ZIP entry path/);
+});
+
 test('a learned profile never removes protected events', () => {
   const profile = { known_event_ids: { 159: true, 199: true }, wrapper_chunk_ids: [], plugins: {} };
   const result = FST.convert(newerEq2(), '20.8.3.1574', profile);
@@ -169,4 +185,27 @@ test('offline core rejects malformed input', () => {
 function cliPath() {
   const cliName = process.platform === 'win32' ? 'fst-downgrade.exe' : 'fst-downgrade';
   return path.resolve('target', 'debug', cliName);
+}
+
+function readStoredZip(bytes) {
+  const eocd = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  assert.notEqual(eocd, -1);
+  const count = bytes.readUInt16LE(eocd + 10);
+  let offset = bytes.readUInt32LE(eocd + 16);
+  const entries = [];
+  for (let i = 0; i < count; i++) {
+    assert.equal(bytes.readUInt32LE(offset), 0x02014b50);
+    const size = bytes.readUInt32LE(offset + 20);
+    const nameLength = bytes.readUInt16LE(offset + 28);
+    const extraLength = bytes.readUInt16LE(offset + 30);
+    const commentLength = bytes.readUInt16LE(offset + 32);
+    const localOffset = bytes.readUInt32LE(offset + 42);
+    const name = bytes.subarray(offset + 46, offset + 46 + nameLength).toString('utf8');
+    const localNameLength = bytes.readUInt16LE(localOffset + 26);
+    const localExtraLength = bytes.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+    entries.push({ name, data: bytes.subarray(dataStart, dataStart + size) });
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
 }
