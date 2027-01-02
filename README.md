@@ -27,6 +27,7 @@ Options:
   --profile-out <file>    Profile output (default: fl-profile.json)
   --inspect               List event IDs for the given preset(s); do not convert
   --dry-run               Show planned conversions without writing output
+  --check-plugins         List VST, VST3, and AU plugins found in standard locations
   -o, --out <folder>      Output folder (default: ./downgraded)
   -h, --help              Show help
 ```
@@ -50,6 +51,8 @@ fst-downgrade "./My presets" --fl 20.8.3.1574 --profile fl-profile.json
 ```
 
 Pass `--fl` with `--learn` if you want the profile to record the scanned FL version. The profile is local JSON; it contains observed preset metadata, not preset file contents.
+
+On macOS and Windows, `--check-plugins` scans common system and user plugin folders for VST, VST3, and AU (macOS) bundles. When a preset uses Fruity Wrapper, the CLI also reports whether its displayed plugin name approximately matches a discovered install. This directory scan is best-effort: custom locations, aliases, and plugins with different bundle/file names may not be detected, and detection does not prove that FL Studio can load a plugin.
 
 ## Offline web app
 

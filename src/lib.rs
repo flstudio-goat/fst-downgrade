@@ -1,4 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -367,6 +371,133 @@ pub struct Conversion {
     pub settings_fixed: usize,
     pub warnings: Vec<String>,
     pub changed: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InstalledPlugin {
+    pub name: String,
+    pub format: &'static str,
+}
+
+pub fn platform_plugin_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if cfg!(target_os = "macos") {
+        paths.extend([
+            PathBuf::from("/Library/Audio/Plug-Ins/VST"),
+            PathBuf::from("/Library/Audio/Plug-Ins/VST3"),
+            PathBuf::from("/Library/Audio/Plug-Ins/Components"),
+        ]);
+        if let Some(home) = std::env::var_os("HOME") {
+            let root = PathBuf::from(home).join("Library/Audio/Plug-Ins");
+            paths.extend([root.join("VST"), root.join("VST3"), root.join("Components")]);
+        }
+    } else if cfg!(windows) {
+        for variable in ["COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)"] {
+            if let Some(base) = std::env::var_os(variable) {
+                let base = PathBuf::from(base);
+                paths.extend([base.join("VST3"), base.join("VST")]);
+            }
+        }
+        for variable in ["PROGRAMFILES", "PROGRAMFILES(X86)"] {
+            if let Some(base) = std::env::var_os(variable) {
+                paths.extend([
+                    PathBuf::from(&base).join("VstPlugins"),
+                    PathBuf::from(base).join("Steinberg/VstPlugins"),
+                ]);
+            }
+        }
+        if let Some(app_data) = std::env::var_os("APPDATA") {
+            paths.extend([
+                PathBuf::from(&app_data).join("VST"),
+                PathBuf::from(app_data).join("VST3"),
+            ]);
+        }
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            paths.extend([
+                PathBuf::from(&home).join("Documents/VSTPlugins"),
+                PathBuf::from(home).join("Documents/VST3"),
+            ]);
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+pub fn scan_plugin_paths(paths: &[PathBuf]) -> Result<Vec<InstalledPlugin>> {
+    fn walk(
+        path: &Path,
+        found: &mut BTreeMap<(String, &'static str), InstalledPlugin>,
+    ) -> Result<()> {
+        let metadata = match fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        };
+        if metadata.file_type().is_symlink() {
+            return Ok(());
+        }
+        let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let format = match extension.to_ascii_lowercase().as_str() {
+            "dll" => Some("VST"),
+            "vst" => Some("VST"),
+            "vst3" => Some("VST3"),
+            "component" => Some("AU"),
+            _ => None,
+        };
+        if let Some(format) = format {
+            let name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            if !name.is_empty() {
+                found
+                    .entry((name.to_ascii_lowercase(), format))
+                    .or_insert_with(|| InstalledPlugin {
+                        name: name.to_string(),
+                        format,
+                    });
+            }
+            if metadata.is_dir() {
+                return Ok(());
+            }
+        }
+        if metadata.is_dir() {
+            let entries = fs::read_dir(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            for entry in entries {
+                let entry = entry.map_err(|e| format!("{}: {e}", path.display()))?;
+                walk(&entry.path(), found)?;
+            }
+        }
+        Ok(())
+    }
+
+    let mut found = BTreeMap::new();
+    for path in paths {
+        walk(path, &mut found)?;
+    }
+    Ok(found.into_values().collect())
+}
+
+pub fn installed_plugin_match<'a>(
+    display_name: &str,
+    installed: &'a [InstalledPlugin],
+) -> Option<&'a InstalledPlugin> {
+    fn normalized(value: &str) -> String {
+        value
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    }
+    let wanted = normalized(display_name);
+    if wanted.len() < 5 {
+        return None;
+    }
+    installed.iter().find(|plugin| {
+        let name = normalized(&plugin.name);
+        name == wanted || name.len() >= 5 && (name.contains(&wanted) || wanted.contains(&name))
+    })
 }
 
 fn collect_plugins(
@@ -1182,6 +1313,51 @@ mod tests {
         assert_eq!(report(Some(profile.clone())).status, "ready");
         profile.plugins.clear();
         assert_eq!(report(Some(profile)).status, "missing");
+    }
+
+    #[test]
+    fn scans_vst_vst3_and_au_without_following_symlinks() {
+        let root = std::env::temp_dir().join(format!(
+            "fst-plugin-scan-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let plugin_root = root.join("plugins");
+        let vst = plugin_root.join("VST/AnalogSynth.dll");
+        let vst3 = plugin_root.join("VST3/RoomVerb.vst3/Contents");
+        let au = plugin_root.join("Components/Filter.component/Contents");
+        let external = root.join("external");
+        std::fs::create_dir_all(vst.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&vst3).unwrap();
+        std::fs::create_dir_all(&au).unwrap();
+        std::fs::create_dir_all(&external).unwrap();
+        std::fs::write(&vst, []).unwrap();
+        std::fs::write(vst3.join("Info.plist"), []).unwrap();
+        std::fs::write(au.join("Info.plist"), []).unwrap();
+        std::fs::write(external.join("LinkedPlugin.dll"), []).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&external, plugin_root.join("linked")).unwrap();
+        let found = scan_plugin_paths(std::slice::from_ref(&plugin_root)).unwrap();
+        assert!(found.contains(&InstalledPlugin {
+            name: "AnalogSynth".into(),
+            format: "VST"
+        }));
+        assert!(found.contains(&InstalledPlugin {
+            name: "RoomVerb".into(),
+            format: "VST3"
+        }));
+        assert!(found.contains(&InstalledPlugin {
+            name: "Filter".into(),
+            format: "AU"
+        }));
+        assert!(!found.iter().any(|plugin| plugin.name == "LinkedPlugin"));
+        assert_eq!(
+            installed_plugin_match("Analog Synth", &found).map(|p| p.format),
+            Some("VST")
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
