@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const vm = require('node:vm');
 const FST = require('../src/fst-core.js');
 const { newerEq2, wrapperPreset } = require('./presets.js');
 
@@ -134,6 +135,18 @@ test('CLI recursively converts folders without changing sources and supports dry
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('standalone index.html embeds the matching converter with no external scripts', () => {
+  const html = fs.readFileSync('index.html', 'utf8');
+  const scripts = Array.from(html.matchAll(/<script>\s*([\s\S]*?)<\/script>/g));
+  assert.equal(scripts.length, 2);
+  assert.doesNotMatch(html, /<script[^>]+src=/i);
+  const window = {};
+  vm.runInNewContext(scripts[0][1], { window });
+  const webResult = window.FstDowngrade.convert(newerEq2(), '20.8.3.1574');
+  const coreResult = FST.convert(newerEq2(), '20.8.3.1574');
+  assert.deepEqual(Buffer.from(webResult.output), Buffer.from(coreResult.output));
 });
 
 test('offline core rejects malformed input', () => {
