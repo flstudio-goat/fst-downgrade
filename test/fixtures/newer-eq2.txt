@@ -1,0 +1,7 @@
+format=48
+version=25.1.6.4997
+build=4997
+event=169:1
+plugin=Fruity Parametric EQ 2
+settings_version=8
+settings_size=354
