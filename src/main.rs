@@ -1,239 +1,390 @@
-//! fst-downgrade: make newer FL Studio .fst presets load in older versions.
-use std::{env, fs, io::{self, Write}, path::{Path, PathBuf}};
+use std::{
+    env, fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process,
+};
 
-type Res<T> = Result<T, String>;
-const STRIP: [u8; 4] = [28, 37, 41, 42]; // small events that broke loading in FL 20
+use fst_downgrade::{convert, parse, version_parts, Profile, ProfileBuilder, Result};
 
-struct Event<'a> { id: u8, raw: &'a [u8], data: &'a [u8] }
-struct Fst<'a> { head: &'a [u8], events: Vec<Event<'a>>, tail: &'a [u8] }
+const HELP: &str = "Usage: fst-downgrade <file or folder>... [options]
 
-fn take(b: &[u8], pos: usize, n: usize) -> Res<&[u8]> {
-    pos.checked_add(n).and_then(|end| b.get(pos..end)).ok_or_else(|| "file is truncated or damaged".into())
-}
-fn le32(b: &[u8]) -> usize { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize }
+Converts FL Studio .fst presets to an older target version. Preset settings are
+not universally convertible; warnings identify cases the tool cannot confirm.
+Folders are scanned recursively and originals are never overwritten.
 
-fn parse(b: &[u8]) -> Res<Fst<'_>> {
-    if take(b, 0, 4)? != b"FLhd" { return Err("not an FL Studio preset".into()); }
-    let dt = 8usize.saturating_add(le32(take(b, 4, 4)?));
-    if take(b, dt, 4)? != b"FLdt" { return Err("FLdt chunk is missing".into()); }
-    let len = le32(take(b, dt + 4, 4)?);
-    let body = take(b, dt + 8, len)?;
-    let (mut pos, mut events) = (0, Vec::new());
-    while pos < body.len() {
-        let start = pos;
-        let id = body[pos];
-        pos += 1;
-        let size = match id {
-            0..=63 => 1,
-            64..=127 => 2,
-            128..=191 => 4,
-            _ => {
-                let (mut size, mut shift) = (0usize, 0);
-                loop {
-                    let byte = take(body, pos, 1)?[0];
-                    pos += 1;
-                    size |= usize::from(byte & 0x7f) << shift;
-                    if byte & 0x80 == 0 { break size; }
-                    shift += 7;
-                    if shift > 28 { return Err("bad event length".into()); }
-                }
-            }
-        };
-        let data = take(body, pos, size)?;
-        pos += size;
-        events.push(Event { id, raw: &body[start..pos], data });
-    }
-    Ok(Fst { head: &b[..dt + 4], events, tail: &b[dt + 8 + len..] })
+Options:
+  --fl <version>          Target version, e.g. 20.8.3.1574
+  --profile <file>        Use a profile created by --learn
+  --learn <FL folder>     Learn installed event, plugin and wrapper formats
+  --learn <FL .app>       Scan its Contents/Resources/FL/Presets folder
+  --profile-out <file>    Profile output (default: fl-profile.json)
+  --inspect               List event IDs for the given preset(s); do not convert
+  --dry-run               Show planned conversions without writing output
+  -o, --out <folder>      Output folder (default: ./downgraded)
+  -h, --help              Show this help
+
+Learning reads local .fst files only. It does not inspect plugin binaries or
+verify that FL Studio can load a preset.";
+
+#[derive(Default)]
+struct Args {
+    inputs: Vec<PathBuf>,
+    target: Option<String>,
+    profile: Option<PathBuf>,
+    learn: Option<PathBuf>,
+    profile_out: PathBuf,
+    profile_out_set: bool,
+    output: PathBuf,
+    inspect: bool,
+    dry_run: bool,
+    help: bool,
 }
 
-fn utf16(d: &[u8]) -> bool { d.len() >= 2 && d.len() % 2 == 0 && d[1] == 0 }
-fn text(d: &[u8]) -> String {
-    let s = if utf16(d) {
-        String::from_utf16_lossy(&d.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>())
-    } else {
-        String::from_utf8_lossy(d).into_owned()
+fn parse_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Args> {
+    let mut parsed = Args {
+        profile_out: PathBuf::from("fl-profile.json"),
+        output: PathBuf::from("downgraded"),
+        ..Args::default()
     };
-    s.chars().filter(|c| !c.is_control()).collect()
-}
-fn major(v: &str) -> u32 { v.split('.').next().and_then(|m| m.parse().ok()).unwrap_or(0) }
-fn source_version(f: &Fst) -> String {
-    f.events.iter().find(|e| e.id == 199).map_or(String::new(), |e| text(e.data))
-}
-
-/// Display names of the plugins, in slot order.
-fn plugins(f: &Fst) -> Vec<String> {
-    let (mut list, mut name) = (Vec::new(), String::new());
-    for e in &f.events {
-        match e.id {
-            201 => name = text(e.data),
-            203 if name == "Fruity Wrapper" => name = text(e.data),
-            213 if !name.is_empty() => list.push(std::mem::take(&mut name)),
-            _ => {}
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("-h" | "--help") => parsed.help = true,
+            Some("--fl") => parsed.target = Some(next_text(&mut args, "--fl")?),
+            Some("--profile") => {
+                parsed.profile = Some(PathBuf::from(next_os(&mut args, "--profile")?))
+            }
+            Some("--learn") => parsed.learn = Some(PathBuf::from(next_os(&mut args, "--learn")?)),
+            Some("--profile-out") => {
+                parsed.profile_out = PathBuf::from(next_os(&mut args, "--profile-out")?);
+                parsed.profile_out_set = true;
+            }
+            Some("-o" | "--out") => parsed.output = PathBuf::from(next_os(&mut args, "--out")?),
+            Some("--inspect") => parsed.inspect = true,
+            Some("--dry-run") => parsed.dry_run = true,
+            Some(option) if option.starts_with('-') => {
+                return Err(format!("Unknown option {option}. Run --help."))
+            }
+            _ => parsed.inputs.push(PathBuf::from(arg)),
         }
     }
-    list
-}
-
-fn convert(f: &Fst, target: &str) -> Res<Vec<u8>> {
-    let older = major(&source_version(f)) > major(target);
-    let (mut body, mut wrapper, mut found) = (Vec::new(), false, false);
-    for e in &f.events {
-        if e.id == 201 { wrapper = text(e.data) == "Fruity Wrapper"; }
-        match e.id {
-            id if older && STRIP.contains(&id) => {}
-            199 => {
-                found = true;
-                let mut d: Vec<u8> = if utf16(e.data) {
-                    target.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
-                } else {
-                    target.bytes().chain([0]).collect()
-                };
-                // version strings are always shorter than 128 bytes
-                body.extend([199, d.len() as u8]);
-                body.append(&mut d);
-            }
-            159 => {
-                let build = target.split('.').nth(3).and_then(|p| p.parse::<u32>().ok());
-                match build {
-                    Some(n) => { body.push(159); body.extend(n.to_le_bytes()); }
-                    None => body.extend(e.raw),
-                }
-            }
-            213 if older && wrapper && e.data.starts_with(&[11, 0, 0, 0]) => {
-                let at = body.len() + e.raw.len() - e.data.len();
-                body.extend(e.raw);
-                body[at] = 10;
-            }
-            _ => body.extend(e.raw),
-        }
+    if parsed.learn.is_some() && !parsed.inputs.is_empty() {
+        return Err("--learn takes an FL installation folder or .app, not preset inputs.".into());
     }
-    if !found { return Err("no version information in this file".into()); }
-    let len = u32::try_from(body.len()).map_err(|_| "file is too big")?;
-    Ok([f.head, &len.to_le_bytes(), &body, f.tail].concat())
-}
-
-fn paint(code: &str, s: &str) -> String {
-    // Classic Windows consoles print escape codes as garbage, Windows Terminal does not.
-    let color = !cfg!(windows) || env::var_os("WT_SESSION").is_some();
-    if color { format!("\x1b[{code}m{s}\x1b[0m") } else { s.into() }
-}
-
-fn ask(q: &str) -> String {
-    print!("{q} ");
-    let _ = io::stdout().flush();
-    let mut s = String::new();
-    let _ = io::stdin().read_line(&mut s);
-    let s = s.trim().trim_matches(|c| c == '"' || c == '\'');
-    if cfg!(windows) { return s.into(); }
-    // dragging into a Mac terminal adds backslashes before spaces and brackets
-    let mut escaped = false;
-    s.chars().filter(|&c| { escaped = c == '\\' && !escaped; !escaped }).collect()
-}
-
-fn valid(v: &str) -> bool {
-    let p: Vec<&str> = v.split('.').collect();
-    (3..=4).contains(&p.len()) && p.iter().all(|x| x.parse::<u32>().is_ok())
-}
-
-fn target_version(given: Option<String>) -> Res<String> {
-    let cfg = env::current_exe().map_err(|e| e.to_string())?.with_file_name("fl-version.txt");
-    let saved = fs::read_to_string(&cfg).ok().map(|s| s.trim().to_string()).filter(|s| valid(s));
-    let (v, save) = match (given, saved) {
-        (Some(v), _) => (v, true),
-        (None, Some(v)) => (v, false),
-        (None, None) => (ask("Your FL Studio version (Help > About), e.g. 20.8.3.1574:"), true),
-    };
-    if !valid(&v) { return Err(format!("'{v}' is not a version number")); }
-    if save { let _ = fs::write(cfg, &v); }
-    Ok(v)
-}
-
-fn collect(path: &Path, out: &mut Vec<PathBuf>) {
-    if path.is_dir() {
-        for entry in fs::read_dir(path).into_iter().flatten().flatten() {
-            let p = entry.path();
-            let name = entry.file_name().to_string_lossy().to_lowercase();
-            let is_fst = name.ends_with(".fst") && !name.starts_with("._") && !name.contains("_downgraded");
-            if entry.file_type().map_or(false, |t| t.is_dir()) || is_fst { collect(&p, out); }
-        }
-    } else {
-        out.push(path.into());
+    if parsed.learn.is_none() && parsed.inputs.is_empty() && !parsed.help {
+        return Err(
+            "Supply one or more preset files/folders, or use --learn <FL folder or .app>.".into(),
+        );
     }
+    if parsed.learn.is_none() && parsed.profile_out_set {
+        return Err("--profile-out can only be used with --learn.".into());
+    }
+    if parsed.learn.is_some() && parsed.profile.is_some() {
+        return Err("--profile cannot be used together with --learn.".into());
+    }
+    Ok(parsed)
 }
 
-fn process_file(input: &Path, target: &str, inspect: bool) -> Res<()> {
-    let bytes = fs::read(input).map_err(|e| e.to_string())?;
-    let fst = parse(&bytes)?;
-    let source = source_version(&fst);
-    if inspect {
-        println!("  saved in FL {source}");
-        for (i, e) in fst.events.iter().enumerate() {
-            println!("  {i:<4} id={:<4} {:>6} B", e.id, e.data.len());
-        }
+fn next_os(
+    args: &mut impl Iterator<Item = std::ffi::OsString>,
+    option: &str,
+) -> Result<std::ffi::OsString> {
+    args.next()
+        .ok_or_else(|| format!("{option} requires a value."))
+}
+
+fn next_text(args: &mut impl Iterator<Item = std::ffi::OsString>, option: &str) -> Result<String> {
+    next_os(args, option)?
+        .into_string()
+        .map_err(|_| format!("{option} value must be valid UTF-8."))
+}
+
+fn walk_fst(path: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    let metadata = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if metadata.file_type().is_symlink() {
         return Ok(());
     }
-    let nums = |v: &str| v.split('.').map(|p| p.parse().unwrap_or(0)).collect::<Vec<u32>>();
-    if !source.is_empty() && nums(&source) <= nums(target) {
-        println!("  {} already compatible (FL {source})", paint("32", "OK"));
-        return Ok(());
+    if metadata.is_dir() {
+        let entries = fs::read_dir(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("{}: {e}", path.display()))?;
+            walk_fst(&entry.path(), out)?;
+        }
+    } else if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("fst"))
+    {
+        out.push(path.to_path_buf());
     }
-    let new = convert(&fst, target)?;
-    let stem = input.file_stem().unwrap_or_default().to_string_lossy();
-    let mut out = input.with_file_name(format!("{stem}_downgraded.fst"));
-    let mut n = 2;
-    while out.exists() {
-        out = input.with_file_name(format!("{stem}_downgraded_{n}.fst"));
-        n += 1;
-    }
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&out).map_err(|e| e.to_string())?;
-    file.write_all(&new).map_err(|e| e.to_string())?;
-    println!("  {} FL {source} -> {target}", paint("32", "DONE"));
-    println!("  saved: {}", out.display());
-    for p in plugins(&fst) { println!("    - {p}"); }
     Ok(())
 }
 
-fn run(interactive: bool, mut files: Vec<PathBuf>, fl: Option<String>, inspect: bool) -> Res<()> {
-    println!("\n{}\n{}", paint("1;36", "  FST DOWNGRADE"), paint("2", "  newer FL Studio presets for older FL Studio"));
-    let target = if inspect { String::new() } else { target_version(fl)? };
-    if files.is_empty() && interactive {
-        let p = ask("\nDrag a preset or a folder here and press Enter:");
-        if !p.is_empty() { files.push(p.into()); }
+fn preset_roots(install: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![install.to_path_buf()];
+    if install
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    {
+        roots.insert(0, install.join("Contents/Resources/FL/Presets"));
+        roots.insert(1, install.join("Contents/Resources/FL"));
+        roots.insert(2, install.join("Contents/Resources"));
+    } else {
+        roots.insert(0, install.join("Data/Patches"));
+        roots.insert(1, install.join("Presets"));
+        roots.insert(2, install.join("Presets/Plugin database"));
     }
-    let mut list = Vec::new();
-    for f in &files { collect(f, &mut list); }
-    if list.is_empty() { return Err("no .fst files given".into()); }
-    let mut failed = 0;
-    for f in &list {
-        println!("\n{}", paint("1", &f.file_name().unwrap_or_default().to_string_lossy()));
-        if let Err(e) = process_file(f, &target, inspect) {
-            println!("  {} {e}", paint("31", "FAILED"));
-            failed += 1;
+    roots
+}
+
+fn learn_from_install(
+    install: &Path,
+    fl_version: Option<String>,
+    profile_out: &Path,
+) -> Result<()> {
+    let mut paths = Vec::new();
+    for root in preset_roots(install) {
+        if root.exists() {
+            walk_fst(&root, &mut paths)?;
         }
     }
-    println!("\n{} processed, {failed} failed.", list.len());
-    println!("If FL says a plugin is missing, install it. Plugin settings are not converted.");
-    if failed > 0 { Err("some files failed".into()) } else { Ok(()) }
+    paths.sort();
+    paths.dedup();
+    if paths.is_empty() {
+        return Err(format!("No .fst files found under {}.", install.display()));
+    }
+    let mut builder = ProfileBuilder::new(fl_version);
+    let mut failed = 0usize;
+    for path in &paths {
+        match fs::read(path) {
+            Ok(bytes) => {
+                if let Err(error) = builder.observe(&bytes) {
+                    eprintln!("Skipping {}: {error}", path.display());
+                    failed += 1;
+                }
+            }
+            Err(error) => {
+                eprintln!("Skipping {}: {error}", path.display());
+                failed += 1;
+            }
+        }
+    }
+    let profile = builder.finish()?;
+    write_new(profile_out, profile.to_json().as_bytes())?;
+    println!(
+        "Learned from {} presets; {} unreadable or invalid. Saved {}.",
+        profile.preset_count,
+        failed,
+        profile_out.display()
+    );
+    println!(
+        "This profile describes observed preset data; it does not prove plugin compatibility."
+    );
+    Ok(())
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| format!("Cannot create {} without overwriting: {e}", path.display()))?;
+    file.write_all(bytes)
+        .map_err(|e| format!("Cannot write {}: {e}", path.display()))
+}
+
+fn load_profile(path: Option<&Path>) -> Result<Option<Profile>> {
+    path.map(|path| {
+        let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Profile::from_json(&text).map(Some)
+    })
+    .unwrap_or(Ok(None))
+}
+
+fn print_inspect(bytes: &[u8]) -> Result<()> {
+    let preset = parse(bytes)?;
+    println!("Format: {}  Events: {}", preset.format, preset.events.len());
+    for event in &preset.events {
+        println!(
+            "  id={:<3} {:>6} B",
+            event.id,
+            event.data_end - event.data_start
+        );
+    }
+    Ok(())
+}
+
+fn run_conversion(args: Args) -> Result<()> {
+    let target = args.target.as_deref().unwrap_or("20.8.3.1574");
+    let profile = load_profile(args.profile.as_deref())?;
+    let mut files = Vec::new();
+    for input in &args.inputs {
+        walk_fst(input, &mut files)?;
+        if input.is_file()
+            && input
+                .extension()
+                .is_none_or(|ext| !ext.eq_ignore_ascii_case("fst"))
+        {
+            files.push(input.clone());
+        }
+    }
+    files.sort();
+    files.dedup();
+    if files.is_empty() {
+        return Err("No .fst files found.".into());
+    }
+    let mut converted = 0;
+    let mut compatible = 0;
+    let mut failed = 0;
+    let mut inspected = 0;
+    for source in &files {
+        let relative = files_relative_path(&args.inputs, source);
+        let result: Result<()> = (|| {
+            let bytes = fs::read(source).map_err(|e| format!("{}: {e}", source.display()))?;
+            if args.inspect {
+                print_inspect(&bytes)?;
+                inspected += 1;
+                return Ok(());
+            }
+            let conversion = convert(&bytes, target, profile.as_ref())?;
+            for plugin in &conversion.plugins {
+                if plugin.status != "ok" {
+                    eprintln!("  {}: {} — {}", plugin.status, plugin.name, plugin.note);
+                }
+            }
+            for warning in &conversion.warnings {
+                eprintln!("  warning: {warning}");
+            }
+            if conversion.changed {
+                converted += 1;
+            } else {
+                compatible += 1;
+            }
+            println!(
+                "  {} {} (FL {} -> {}){}",
+                if conversion.changed {
+                    "converted"
+                } else {
+                    "unchanged"
+                },
+                relative.display(),
+                conversion.from_version,
+                conversion.to_version,
+                if args.dry_run { " [dry run]" } else { "" },
+            );
+            if !args.dry_run {
+                let destination = args.output.join(&relative);
+                write_new(&destination, &conversion.output)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            failed += 1;
+            eprintln!("  failed {}: {error}", source.display());
+        }
+    }
+    if args.inspect {
+        println!("{inspected} preset(s) inspected.");
+        if failed > 0 {
+            return Err("One or more presets could not be inspected.".into());
+        }
+        return Ok(());
+    }
+    println!(
+        "{converted} converted, {compatible} unchanged, {failed} failed.{}",
+        if args.dry_run {
+            " Nothing written."
+        } else {
+            ""
+        }
+    );
+    if failed > 0 {
+        Err("One or more presets could not be processed.".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn files_relative_path(inputs: &[PathBuf], file: &Path) -> PathBuf {
+    for input in inputs {
+        if input.is_dir() {
+            if let Ok(rel) = file.strip_prefix(input) {
+                return PathBuf::from(input.file_name().unwrap_or_default()).join(rel);
+            }
+        }
+    }
+    file.file_name()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| file.to_path_buf())
+}
+
+fn run() -> Result<()> {
+    let args = parse_args(env::args_os().skip(1))?;
+    if args.help {
+        println!("{HELP}");
+        return Ok(());
+    }
+    if let Some(install) = args.learn {
+        if let Some(version) = args.target.as_deref() {
+            version_parts(version)?;
+        }
+        return learn_from_install(&install, args.target.clone(), &args.profile_out);
+    }
+    run_conversion(args)
 }
 
 fn main() {
-    let (mut files, mut fl, mut inspect) = (Vec::new(), None, false);
-    let mut args = env::args_os().skip(1);
-    while let Some(a) = args.next() {
-        match a.to_str() {
-            Some("--inspect") => inspect = true,
-            Some("--fl") => fl = args.next().map(|v| v.to_string_lossy().into_owned()),
-            Some("-h" | "--help") => {
-                println!("fst-downgrade [--fl 20.8.3.1574] [--inspect] [files or folders]");
-                return;
-            }
-            _ => files.push(PathBuf::from(a)),
-        }
+    if let Err(error) = run() {
+        eprintln!("{error}");
+        process::exit(1);
     }
-    // no flags: started by double click or drag and drop, so keep the window open
-    let interactive = env::args_os().skip(1).all(|a| !a.to_string_lossy().starts_with('-'));
-    let result = run(interactive, files, fl, inspect);
-    if let Err(e) = &result { println!("{e}"); }
-    if interactive { ask("\nPress Enter to close."); }
-    if result.is_err() { std::process::exit(1); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn temp_dir() -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("fst-downgrade-{unique}"))
+    }
+
+    #[test]
+    fn parses_cli_options_and_rejects_missing_values() {
+        assert_eq!(
+            parse_args(["preset.fst", "--fl", "20.8.3"].map(Into::into))
+                .unwrap()
+                .inputs
+                .len(),
+            1
+        );
+        assert!(parse_args(["--learn"].map(Into::into)).is_err());
+        assert!(parse_args(["--unknown"].map(Into::into)).is_err());
+        assert!(
+            parse_args(["preset.fst", "--profile-out", "profile.json"].map(Into::into)).is_err()
+        );
+    }
+
+    #[test]
+    fn folder_walk_does_not_follow_symlinks() {
+        let root = temp_dir();
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("sub/a.fst"), b"").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("sub"), root.join("linked")).unwrap();
+        let mut files = Vec::new();
+        walk_fst(&root, &mut files).unwrap();
+        assert_eq!(files.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

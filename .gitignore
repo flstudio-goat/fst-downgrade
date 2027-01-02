@@ -1,4 +1,5 @@
 
 target/
 fl-version.txt
+fl-profile.json
 *.fst
