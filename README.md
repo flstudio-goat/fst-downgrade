@@ -72,10 +72,13 @@ The page uses browser APIs available in macOS 10.13-era browsers. Folder selecti
 
 ### Tested plugins
 
-This table stays empty until each plugin has been verified by opening converted presets in FL Studio.
+Entries record reported preset-load checks, not equivalence of plugin parameters or sound.
 
 | Plugin | Source FL | Target FL | Verification |
 |---|---|---|---|
+| Fruity Soft Clipper | 24.1.1 | 20.8.3 | Preset converted with the web app and loaded on a 2011 MacBook Air; knob values were not compared with the original. |
+| Small Studio | 24.1.1 | 20.8.3 | Preset converted with the web app and loaded on a 2011 MacBook Air; knob values were not compared with the original. |
+| Fruity Parametric EQ 2 | 24.1.1 | 20.8.3 | Preset converted with the web app and loaded on a 2011 MacBook Air; knob values were not compared with the original. |
 
 ## Build and tests
 
