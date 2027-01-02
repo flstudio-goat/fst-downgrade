@@ -15,9 +15,18 @@
   var results = document.getElementById('results');
   var cards = document.getElementById('cards');
   var summary = document.getElementById('summary');
+  var progressArea = document.getElementById('progress-area');
+  var progressBar = document.getElementById('progress');
+  var progressText = document.getElementById('progress-text');
+  var searchInput = document.getElementById('filter-text');
+  var conversionFilter = document.getElementById('conversion-filter');
+  var pluginFilter = document.getElementById('plugin-filter');
+  var filterEmpty = document.getElementById('filter-empty');
   var allButton = document.getElementById('download-all');
   var outputs = [];
   var safeModeRefreshers = [];
+  var cardNodes = [];
+  var processing = false;
   var profile = null;
   var profileDocument = null;
   var learningProfile = false;
@@ -56,6 +65,12 @@
       applySelected: 'Apply selected slot removals',
       applyHint: 'Selected slots are not removed until you press this button.',
       exportReport: 'Export report (no paths or preset data)',
+      progressLabel: 'Processing progress',
+      searchLabel: 'Search presets or plugins',
+      conversionFilter: 'Conversion status', pluginFilter: 'Plugin status',
+      filterAll: 'All presets', filterConverted: 'Converted', filterUnchanged: 'Unchanged', filterFailed: 'Failed',
+      noFilterMatches: 'No presets match these filters.',
+      progressCount: 'Processed ', progressOf: ' of ', progressDone: 'Processing complete.',
       status_ready: 'ready', status_may_reset: 'may reset', status_missing: 'missing', status_unknown: 'unknown',
       ready: 'Plugin and observed settings format appear compatible, but loading is not guaranteed.',
       may_reset: 'Settings may reset or fail to load in the target FL version.',
@@ -95,6 +110,12 @@
       applySelected: 'Zastosuj usuwanie wybranych slotów',
       applyHint: 'Wybrane sloty nie zostaną usunięte, dopóki nie naciśniesz tego przycisku.',
       exportReport: 'Eksportuj raport (bez ścieżek i danych presetu)',
+      progressLabel: 'Postęp przetwarzania',
+      searchLabel: 'Szukaj presetów lub wtyczek',
+      conversionFilter: 'Status konwersji', pluginFilter: 'Status wtyczki',
+      filterAll: 'Wszystkie presety', filterConverted: 'Przekonwertowano', filterUnchanged: 'Bez zmian', filterFailed: 'Błąd',
+      noFilterMatches: 'Żaden preset nie pasuje do filtrów.',
+      progressCount: 'Przetworzono ', progressOf: ' z ', progressDone: 'Przetwarzanie zakończone.',
       status_ready: 'gotowe', status_may_reset: 'może zresetować', status_missing: 'brak', status_unknown: 'nieznany',
       ready: 'Wtyczka i format ustawień zaobserwowano jako zgodne; wczytanie nie jest gwarantowane.',
       may_reset: 'Ustawienia mogą zostać zresetowane lub nie wczytać się w docelowej wersji FL.',
@@ -119,6 +140,9 @@
   safeModeInput.addEventListener('change', function () {
     safeModeRefreshers.forEach(function (refresh) { refresh(); });
   });
+  searchInput.addEventListener('input', applyFilters);
+  conversionFilter.addEventListener('change', applyFilters);
+  pluginFilter.addEventListener('change', applyFilters);
   setLanguage(language);
   var savedTarget = '';
   try { savedTarget = localStorage.getItem('fst-downgrade-target') || ''; } catch (_) {}
@@ -201,16 +225,40 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
   function baseName(name) { return name.replace(/^.*[\\/]/, ''); }
+  function updateProgress(completed, total) {
+    progressBar.max = total || 1;
+    progressBar.value = completed;
+    progressText.textContent = completed >= total ? tr('progressDone') : tr('progressCount') + completed + tr('progressOf') + total;
+  }
+  function applyFilters() {
+    var query = searchInput.value.toLowerCase(), conversion = conversionFilter.value, pluginStatus = pluginFilter.value;
+    var visible = 0;
+    cardNodes.forEach(function (card) {
+      var matches = (!query || card.getAttribute('data-search').toLowerCase().indexOf(query) !== -1)
+        && (conversion === 'all' || card.getAttribute('data-conversion') === conversion)
+        && (pluginStatus === 'all' || (' ' + card.getAttribute('data-plugin-status') + ' ').indexOf(' ' + pluginStatus + ' ') !== -1);
+      card.hidden = !matches;
+      if (matches) visible++;
+    });
+    filterEmpty.hidden = !cardNodes.length || visible > 0;
+  }
   function showCard(file, result, error, bytes) {
     var card = document.createElement('article');
     card.className = 'card';
+    cardNodes.push(card);
     text(card, 'h2', baseName(file.name));
     if (error) {
+      card.setAttribute('data-conversion', 'failed');
+      card.setAttribute('data-plugin-status', '');
+      card.setAttribute('data-search', baseName(file.name));
       text(card, 'span', tr('failedBadge'), 'badge failed');
       text(card, 'p', error.message || String(error));
       cards.appendChild(card);
+      applyFilters();
       return;
     }
+    card.setAttribute('data-plugin-status', result.plugins.map(function (plugin) { return plugin.status; }).join(' '));
+    card.setAttribute('data-search', baseName(file.name) + ' ' + result.plugins.map(function (plugin) { return plugin.name; }).join(' '));
     var pluginArea = text(card, 'div', '', 'plugin-list');
     var i;
     var slotInputs = [];
@@ -251,6 +299,7 @@
     }
     function renderResult(current) {
       resultArea.innerHTML = '';
+      card.setAttribute('data-conversion', current.changed ? 'converted' : 'unchanged');
       text(resultArea, 'span', current.changed ? tr('convert') : tr('keep'), 'badge ' + (current.changed ? 'may_reset' : 'ready'));
       text(resultArea, 'span', 'FL ' + current.fromVersion + ' → ' + current.toVersion, 'badge');
       if (current.removedIds.length) text(resultArea, 'span', tr('removed') + current.removedIds.join(', '), 'badge may_reset');
@@ -278,6 +327,8 @@
         var report = FstDowngrade.createReport(bytes, current);
         download('fst-downgrade-report.json', JSON.stringify(report, null, 2), 'application/json');
       });
+      applyFilters();
+      if (!processing) updateSummaryFromCards();
     }
     function selectedSlots() {
       var selected = [];
@@ -316,6 +367,7 @@
     renderResult(result);
     safeModeRefreshers.push(refreshSafeMode);
     cards.appendChild(card);
+    applyFilters();
   }
   function processFiles(fileList) {
     var files = [], i, file;
@@ -323,8 +375,17 @@
       file = fileList[i];
       if (/\.fst$/i.test(file.name)) files.push(file);
     }
-    cards.innerHTML = ''; outputs = []; safeModeRefreshers = []; results.hidden = false;
-    if (!files.length) { summary.textContent = tr('noPresets'); allButton.disabled = true; return; }
+    cards.innerHTML = ''; outputs = []; safeModeRefreshers = []; cardNodes = []; results.hidden = false;
+    filterEmpty.hidden = true;
+    if (!files.length) {
+      summary.textContent = tr('noPresets'); allButton.disabled = true; progressArea.hidden = true; processing = false;
+      return;
+    }
+    progressArea.hidden = false;
+    progressBar.max = files.length;
+    progressBar.value = 0;
+    updateProgress(0, files.length);
+    processing = true;
     if (learningProfile) {
       summary.textContent = tr('processing') + files.length + (files.length === 1 ? tr('presetOne') : tr('presetMany'));
       var learnedBytes = [], leftToLearn = files.length, learnFailed = 0;
@@ -337,7 +398,9 @@
             try { learnedBytes.push(bytes); }
             catch (error) { learnFailed++; showCard(current, null, error); }
           }
-          if (!--leftToLearn) {
+          leftToLearn--;
+          updateProgress(files.length - leftToLearn, files.length);
+          if (!leftToLearn) {
             try {
               if (!learnedBytes.length) throw new Error(tr('learnNone'));
               profileDocument = FstDowngrade.learnProfile(learnedBytes, profileVersionInput.value.trim() || null);
@@ -351,6 +414,7 @@
               summary.textContent = tr('learnFailed');
             }
             allButton.disabled = true;
+            processing = false;
             learningProfile = false;
             learnButton.setAttribute('aria-pressed', 'false');
             dropTitle.textContent = tr('dropTitle');
@@ -360,24 +424,35 @@
       return;
     }
     summary.textContent = tr('processing') + files.length + (files.length === 1 ? tr('presetOne') : tr('presetMany'));
-    var pending = files.length, failed = 0, converted = 0;
+    var pending = files.length;
     for (i = 0; i < files.length; i++) (function (current) {
       readFile(current, function (readError, bytes) {
-        if (readError) { failed++;         showCard(current, null, readError); }
+        if (readError) { showCard(current, null, readError); }
         else {
           try {
             var result = FstDowngrade.convert(bytes, targetInput.value, profile, []);
-            if (result.changed) converted++;
             showCard(current, result, null, bytes);
-          } catch (error) { failed++; showCard(current, null, error); }
+          } catch (error) { showCard(current, null, error); }
         }
         pending--;
+        updateProgress(files.length - pending, files.length);
         if (!pending) {
-          summary.textContent = converted + tr('converted') + (files.length - converted - failed) + tr('unchanged') + failed + tr('failed');
+          processing = false;
+          updateSummaryFromCards();
           allButton.disabled = outputs.length === 0;
         }
       });
     }(files[i]));
+  }
+  function updateSummaryFromCards() {
+    var converted = 0, unchanged = 0, failed = 0;
+    cardNodes.forEach(function (card) {
+      var status = card.getAttribute('data-conversion');
+      if (status === 'converted') converted++;
+      else if (status === 'unchanged') unchanged++;
+      else if (status === 'failed') failed++;
+    });
+    summary.textContent = converted + tr('converted') + unchanged + tr('unchanged') + failed + tr('failed');
   }
   input.addEventListener('change', function () { processFiles(input.files || []); });
   function collectEntry(entry, done, files) {

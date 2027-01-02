@@ -280,6 +280,10 @@ test('standalone index.html embeds the matching converter with no external scrip
   assert.doesNotMatch(html, /<script[^>]+src=/i);
   assert.match(html, /language-toggle/);
   assert.match(html, /Export report \(no paths or preset data\)/);
+  assert.match(html, /id="progress"/);
+  assert.match(html, /id="conversion-filter"/);
+  assert.match(html, /id="plugin-filter"/);
+  assert.match(html, /aria-keyshortcuts="Enter Space"/);
   assert.match(html, /Wtyczka i format ustawień zaobserwowano jako zgodne/);
   const window = {};
   vm.runInNewContext(scripts[0][1], { window });
