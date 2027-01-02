@@ -198,6 +198,8 @@ test('standalone index.html embeds the matching converter with no external scrip
   const scripts = Array.from(html.matchAll(/<script>\s*([\s\S]*?)<\/script>/g));
   assert.equal(scripts.length, 2);
   assert.doesNotMatch(html, /<script[^>]+src=/i);
+  assert.match(html, /language-toggle/);
+  assert.match(html, /Wtyczka i format ustawień zaobserwowano jako zgodne/);
   const window = {};
   vm.runInNewContext(scripts[0][1], { window });
   const webResult = window.FstDowngrade.convert(newerEq2(), '20.8.3.1574');

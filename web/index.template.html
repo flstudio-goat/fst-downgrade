@@ -45,42 +45,43 @@
 <body>
 <main>
   <header>
+    <button id="language-toggle" class="secondary" type="button" aria-label="Switch to Polish">Polski</button>
     <div class="eyebrow">Local only · no upload</div>
     <h1>FST Downgrade</h1>
     <p>Prepare FL Studio presets for an older target and see what is known, uncertain, or missing.</p>
   </header>
   <section class="panel">
     <div class="settings">
-      <label>Target FL Studio version
+      <label><span data-i18n="targetLabel">Target FL Studio version</span>
         <input id="target" type="text" value="20.8.3.1574" autocomplete="off" spellcheck="false">
       </label>
-      <label>Installed FL version for profile (optional)
+      <label><span data-i18n="profileVersionLabel">Installed FL version for profile (optional)</span>
         <input id="profile-version" type="text" placeholder="e.g. 20.8.3.1574" autocomplete="off" spellcheck="false">
       </label>
     </div>
     <div class="actions">
-      <button id="learn-profile" class="secondary" type="button">Learn profile from dropped presets folder</button>
-      <button id="save-profile" class="secondary" type="button" disabled>Save profile on this device</button>
-      <button id="export-profile" class="secondary" type="button" disabled>Export profile</button>
-      <label class="button secondary">Import CLI profile
+      <button id="learn-profile" class="secondary" type="button" data-i18n="learnButton">Learn profile from dropped presets folder</button>
+      <button id="save-profile" class="secondary" type="button" disabled data-i18n="saveProfile">Save profile on this device</button>
+      <button id="export-profile" class="secondary" type="button" disabled data-i18n="exportProfile">Export profile</button>
+      <label class="button secondary"><span data-i18n="importProfile">Import CLI profile</span>
         <input id="profile-import" type="file" accept=".json,application/json">
       </label>
-      <span id="profile-status" role="status" aria-live="polite">No learned profile loaded.</span>
+      <span id="profile-status" role="status" aria-live="polite" data-i18n="noProfile">No learned profile loaded.</span>
     </div>
     <div id="drop" role="button" tabindex="0" aria-label="Drop or select FL Studio preset files">
-      <strong id="drop-title">Drop .fst files or a folder here</strong>
-      <span>Files stay in this browser. Original presets are never changed.</span>
-      <label style="margin-top:14px">Choose presets or a folder
+      <strong id="drop-title" data-i18n="dropTitle">Drop .fst files or a folder here</strong>
+      <span data-i18n="dropPrivacy">Files stay in this browser. Original presets are never changed.</span>
+      <label style="margin-top:14px"><span data-i18n="choosePresets">Choose presets or a folder</span>
         <input id="files" type="file" multiple accept=".fst" webkitdirectory>
       </label>
     </div>
-    <p class="notice">Preset conversion is best-effort. Plugin availability and state compatibility cannot be guaranteed; test outputs in an empty FL project.</p>
+    <p class="notice" data-i18n="warning">Preset conversion is best-effort. Plugin availability and state compatibility cannot be guaranteed; test outputs in an empty FL project.</p>
   </section>
   <section id="results" class="panel" hidden>
-    <div class="row"><div><strong id="summary">0 presets</strong><p id="local-status">Processing runs only on this device.</p></div><button id="download-all" disabled>Download all (.zip)</button></div>
+    <div class="row"><div><strong id="summary">0 presets</strong><p id="local-status" data-i18n="localStatus">Processing runs only on this device.</p></div><button id="download-all" disabled data-i18n="downloadAll">Download all (.zip)</button></div>
     <div id="cards"></div>
   </section>
-  <p class="foot">No files or profile data are sent anywhere. This tool is not affiliated with Image-Line.</p>
+  <p class="foot" data-i18n="footer">No files or profile data are sent anywhere. This tool is not affiliated with Image-Line.</p>
 </main>
 <!-- CORE_SCRIPT -->
 <!-- UI_SCRIPT -->

@@ -45,42 +45,43 @@
 <body>
 <main>
   <header>
+    <button id="language-toggle" class="secondary" type="button" aria-label="Switch to Polish">Polski</button>
     <div class="eyebrow">Local only · no upload</div>
     <h1>FST Downgrade</h1>
     <p>Prepare FL Studio presets for an older target and see what is known, uncertain, or missing.</p>
   </header>
   <section class="panel">
     <div class="settings">
-      <label>Target FL Studio version
+      <label><span data-i18n="targetLabel">Target FL Studio version</span>
         <input id="target" type="text" value="20.8.3.1574" autocomplete="off" spellcheck="false">
       </label>
-      <label>Installed FL version for profile (optional)
+      <label><span data-i18n="profileVersionLabel">Installed FL version for profile (optional)</span>
         <input id="profile-version" type="text" placeholder="e.g. 20.8.3.1574" autocomplete="off" spellcheck="false">
       </label>
     </div>
     <div class="actions">
-      <button id="learn-profile" class="secondary" type="button">Learn profile from dropped presets folder</button>
-      <button id="save-profile" class="secondary" type="button" disabled>Save profile on this device</button>
-      <button id="export-profile" class="secondary" type="button" disabled>Export profile</button>
-      <label class="button secondary">Import CLI profile
+      <button id="learn-profile" class="secondary" type="button" data-i18n="learnButton">Learn profile from dropped presets folder</button>
+      <button id="save-profile" class="secondary" type="button" disabled data-i18n="saveProfile">Save profile on this device</button>
+      <button id="export-profile" class="secondary" type="button" disabled data-i18n="exportProfile">Export profile</button>
+      <label class="button secondary"><span data-i18n="importProfile">Import CLI profile</span>
         <input id="profile-import" type="file" accept=".json,application/json">
       </label>
-      <span id="profile-status" role="status" aria-live="polite">No learned profile loaded.</span>
+      <span id="profile-status" role="status" aria-live="polite" data-i18n="noProfile">No learned profile loaded.</span>
     </div>
     <div id="drop" role="button" tabindex="0" aria-label="Drop or select FL Studio preset files">
-      <strong id="drop-title">Drop .fst files or a folder here</strong>
-      <span>Files stay in this browser. Original presets are never changed.</span>
-      <label style="margin-top:14px">Choose presets or a folder
+      <strong id="drop-title" data-i18n="dropTitle">Drop .fst files or a folder here</strong>
+      <span data-i18n="dropPrivacy">Files stay in this browser. Original presets are never changed.</span>
+      <label style="margin-top:14px"><span data-i18n="choosePresets">Choose presets or a folder</span>
         <input id="files" type="file" multiple accept=".fst" webkitdirectory>
       </label>
     </div>
-    <p class="notice">Preset conversion is best-effort. Plugin availability and state compatibility cannot be guaranteed; test outputs in an empty FL project.</p>
+    <p class="notice" data-i18n="warning">Preset conversion is best-effort. Plugin availability and state compatibility cannot be guaranteed; test outputs in an empty FL project.</p>
   </section>
   <section id="results" class="panel" hidden>
-    <div class="row"><div><strong id="summary">0 presets</strong><p id="local-status">Processing runs only on this device.</p></div><button id="download-all" disabled>Download all (.zip)</button></div>
+    <div class="row"><div><strong id="summary">0 presets</strong><p id="local-status" data-i18n="localStatus">Processing runs only on this device.</p></div><button id="download-all" disabled data-i18n="downloadAll">Download all (.zip)</button></div>
     <div id="cards"></div>
   </section>
-  <p class="foot">No files or profile data are sent anywhere. This tool is not affiliated with Image-Line.</p>
+  <p class="foot" data-i18n="footer">No files or profile data are sent anywhere. This tool is not affiliated with Image-Line.</p>
 </main>
 <script>
 (function (root) {
@@ -450,6 +451,7 @@
   var exportProfileButton = document.getElementById('export-profile');
   var profileStatus = document.getElementById('profile-status');
   var dropTitle = document.getElementById('drop-title');
+  var languageButton = document.getElementById('language-toggle');
   var targetInput = document.getElementById('target');
   var drop = document.getElementById('drop');
   var results = document.getElementById('results');
@@ -460,12 +462,84 @@
   var profile = null;
   var profileDocument = null;
   var learningProfile = false;
+  var language = 'en';
+  var languageText = {
+    en: {
+      switchLabel: 'Switch to Polish', switchButton: 'Polski',
+      targetLabel: 'Target FL Studio version', profileVersionLabel: 'Installed FL version for profile (optional)',
+      learnButton: 'Learn profile from dropped presets folder', learnActive: 'Drop the FL Studio Presets folder to learn a profile',
+      saveProfile: 'Save profile on this device', exportProfile: 'Export profile', importProfile: 'Import CLI profile',
+      noProfile: 'No learned profile loaded.', dropTitle: 'Drop .fst files or a folder here',
+      dropPrivacy: 'Files stay in this browser. Original presets are never changed.',
+      choosePresets: 'Choose presets or a folder',
+      warning: 'Preset conversion is best-effort. Plugin availability and state compatibility cannot be guaranteed; test outputs in an empty FL project.',
+      localStatus: 'Processing runs only on this device.', downloadAll: 'Download all (.zip)',
+      footer: 'No files or profile data are sent anywhere. This tool is not affiliated with Image-Line.',
+      profileLoaded: 'Saved profile loaded from this device.', profileSaved: 'Profile saved on this device.',
+      profileSaveFailed: 'Could not save profile: ', imported: 'Imported CLI-compatible profile: ',
+      importFailed: 'Profile not loaded: ', readFailed: 'Could not read the profile file.',
+      learned: 'Learned ', learnedEnd: ' presets; profile is ready to save or export.',
+      learnFailed: 'Profile learning failed: ', learnNone: 'No readable presets to learn from.',
+      converted: ' converted · ', unchanged: ' unchanged · ', failed: ' failed',
+      processing: 'Processing ', presetOne: ' preset', presetMany: ' presets',
+      noPresets: 'No .fst files selected', convert: 'converted', keep: 'unchanged',
+      downloadPreset: 'Download converted preset', downloadOriginal: 'Download preset',
+      removed: 'Removed event IDs: ', failedBadge: 'failed',
+      status_ready: 'ready', status_may_reset: 'may reset', status_missing: 'missing', status_unknown: 'unknown',
+      ready: 'Plugin and observed settings format appear compatible, but loading is not guaranteed.',
+      may_reset: 'Settings may reset or fail to load in the target FL version.',
+      missing: 'Plugin was not observed in the learned target profile; it may be unavailable.',
+      unknown: 'No profile confirms plugin availability or settings compatibility.'
+    },
+    pl: {
+      switchLabel: 'Switch to English', switchButton: 'English',
+      targetLabel: 'Docelowa wersja FL Studio', profileVersionLabel: 'Wersja zainstalowanego FL (opcjonalnie)',
+      learnButton: 'Ucz profil z upuszczonego folderu presetów', learnActive: 'Upuść folder Presets FL Studio, aby utworzyć profil',
+      saveProfile: 'Zapisz profil na tym urządzeniu', exportProfile: 'Eksportuj profil', importProfile: 'Importuj profil CLI',
+      noProfile: 'Nie wczytano profilu.', dropTitle: 'Upuść pliki .fst lub folder tutaj',
+      dropPrivacy: 'Pliki pozostają w tej przeglądarce. Oryginały nie są zmieniane.',
+      choosePresets: 'Wybierz presety lub folder',
+      warning: 'Konwersja presetów jest eksperymentalna. Dostępność wtyczek i zgodność ustawień nie są gwarantowane; testuj w pustym projekcie FL.',
+      localStatus: 'Przetwarzanie odbywa się tylko na tym urządzeniu.', downloadAll: 'Pobierz wszystko (.zip)',
+      footer: 'Pliki ani profile nie są wysyłane. Narzędzie nie jest powiązane z Image-Line.',
+      profileLoaded: 'Wczytano zapisany profil z tego urządzenia.', profileSaved: 'Zapisano profil na tym urządzeniu.',
+      profileSaveFailed: 'Nie udało się zapisać profilu: ', imported: 'Zaimportowano profil zgodny z CLI: ',
+      importFailed: 'Nie wczytano profilu: ', readFailed: 'Nie udało się odczytać pliku profilu.',
+      learned: 'Nauczono na podstawie ', learnedEnd: ' presetów; profil można zapisać lub wyeksportować.',
+      learnFailed: 'Nie udało się utworzyć profilu: ', learnNone: 'Brak czytelnych presetów do nauki.',
+      converted: ' przekonwertowano · ', unchanged: ' bez zmian · ', failed: ' niepowodzeń',
+      processing: 'Przetwarzanie ', presetOne: ' presetu', presetMany: ' presetów',
+      noPresets: 'Nie wybrano plików .fst', convert: 'przekonwertowano', keep: 'bez zmian',
+      downloadPreset: 'Pobierz przekonwertowany preset', downloadOriginal: 'Pobierz preset',
+      removed: 'Usunięte identyfikatory zdarzeń: ', failedBadge: 'błąd',
+      status_ready: 'gotowe', status_may_reset: 'może zresetować', status_missing: 'brak', status_unknown: 'nieznany',
+      ready: 'Wtyczka i format ustawień zaobserwowano jako zgodne; wczytanie nie jest gwarantowane.',
+      may_reset: 'Ustawienia mogą zostać zresetowane lub nie wczytać się w docelowej wersji FL.',
+      missing: 'Wtyczki nie znaleziono w profilu docelowym; może być niedostępna.',
+      unknown: 'Brak profilu potwierdzającego dostępność wtyczki lub zgodność ustawień.'
+    }
+  };
+  try { if (localStorage.getItem('fst-downgrade-language') === 'pl') language = 'pl'; } catch (_) {}
+  function tr(key) { return languageText[language][key] || languageText.en[key] || key; }
+  function setLanguage(next) {
+    language = next;
+    document.documentElement.lang = language;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n]'), function (element) {
+      element.textContent = tr(element.getAttribute('data-i18n'));
+    });
+    languageButton.textContent = tr('switchButton');
+    languageButton.setAttribute('aria-label', tr('switchLabel'));
+    if (learningProfile) dropTitle.textContent = tr('learnActive');
+    try { localStorage.setItem('fst-downgrade-language', language); } catch (_) {}
+  }
+  languageButton.addEventListener('click', function () { setLanguage(language === 'en' ? 'pl' : 'en'); });
+  setLanguage(language);
   var savedTarget = '';
   try { savedTarget = localStorage.getItem('fst-downgrade-target') || ''; } catch (_) {}
   if (savedTarget) targetInput.value = savedTarget;
   try {
     var savedProfile = localStorage.getItem('fst-downgrade-profile');
-    if (savedProfile) setProfile(JSON.parse(savedProfile), 'Saved profile loaded from this device.');
+    if (savedProfile) setProfile(JSON.parse(savedProfile), tr('profileLoaded'));
   } catch (_) {}
 
   function readFile(file, callback) {
@@ -493,15 +567,15 @@
   learnButton.addEventListener('click', function () {
     learningProfile = !learningProfile;
     learnButton.setAttribute('aria-pressed', learningProfile ? 'true' : 'false');
-    dropTitle.textContent = learningProfile ? 'Drop the FL Studio Presets folder to learn a profile' : 'Drop .fst files or a folder here';
+    dropTitle.textContent = learningProfile ? tr('learnActive') : tr('dropTitle');
   });
   saveProfileButton.addEventListener('click', function () {
     if (!profileDocument) return;
     try {
       localStorage.setItem('fst-downgrade-profile', JSON.stringify(profileDocument));
-      profileStatus.textContent = 'Profile saved on this device.';
+      profileStatus.textContent = tr('profileSaved');
     } catch (error) {
-      profileStatus.textContent = 'Could not save profile: ' + (error.message || String(error));
+      profileStatus.textContent = tr('profileSaveFailed') + (error.message || String(error));
     }
   });
   exportProfileButton.addEventListener('click', function () {
@@ -513,10 +587,10 @@
     if (!file) return;
     var reader = new FileReader();
     reader.onload = function () {
-      try { setProfile(JSON.parse(reader.result), 'Imported CLI-compatible profile: ' + file.name); }
-      catch (error) { profileStatus.textContent = 'Profile not loaded: ' + error.message; }
+      try { setProfile(JSON.parse(reader.result), tr('imported') + file.name); }
+      catch (error) { profileStatus.textContent = tr('importFailed') + error.message; }
     };
-    reader.onerror = function () { profileStatus.textContent = 'Could not read the profile file.'; };
+    reader.onerror = function () { profileStatus.textContent = tr('readFailed'); };
     reader.readAsText(file);
   });
   targetInput.addEventListener('change', function () {
@@ -546,27 +620,27 @@
     card.className = 'card';
     text(card, 'h2', baseName(file.name));
     if (error) {
-      text(card, 'span', 'failed', 'badge failed');
+      text(card, 'span', tr('failedBadge'), 'badge failed');
       text(card, 'p', error.message || String(error));
       cards.appendChild(card);
       return;
     }
-    text(card, 'span', result.changed ? 'converted' : 'unchanged', 'badge ' + (result.changed ? 'warn' : 'ok'));
+    text(card, 'span', result.changed ? tr('convert') : tr('keep'), 'badge ' + (result.changed ? 'may_reset' : 'ready'));
     text(card, 'span', 'FL ' + result.fromVersion + ' → ' + result.toVersion, 'badge');
-    if (result.removedIds.length) text(card, 'span', 'Removed event IDs: ' + result.removedIds.join(', '), 'badge warn');
+    if (result.removedIds.length) text(card, 'span', tr('removed') + result.removedIds.join(', '), 'badge may_reset');
     var i;
     for (i = 0; i < result.plugins.length; i++) {
       var plugin = result.plugins[i];
       var row = text(card, 'div', '', 'plugin');
-      text(row, 'span', plugin.status.replace(/_/g, ' ') + ' · ' + plugin.name, 'badge ' + plugin.status);
-      if (plugin.note) text(row, 'p', plugin.note);
+      text(row, 'span', tr('status_' + plugin.status) + ' · ' + plugin.name, 'badge ' + plugin.status);
+      if (plugin.note) text(row, 'p', tr(plugin.status));
     }
     for (i = 0; i < result.warnings.length; i++) text(card, 'p', result.warnings[i], 'notice');
     var stem = baseName(file.name).replace(/\.fst$/i, '');
     var outName = result.changed ? stem + '_downgraded.fst' : baseName(file.name);
     outputs.push({ name: outName, archiveName: file.fstArchivePath || file.webkitRelativePath || outName, data: result.output });
     var actions = text(card, 'div', '', 'actions');
-    var button = text(actions, 'button', result.changed ? 'Download converted preset' : 'Download preset');
+    var button = text(actions, 'button', result.changed ? tr('downloadPreset') : tr('downloadOriginal'));
     button.addEventListener('click', function () { download(outName, result.output); });
     cards.appendChild(card);
   }
@@ -577,9 +651,9 @@
       if (/\.fst$/i.test(file.name)) files.push(file);
     }
     cards.innerHTML = ''; outputs = []; results.hidden = false;
-    if (!files.length) { summary.textContent = 'No .fst files selected'; allButton.disabled = true; return; }
+    if (!files.length) { summary.textContent = tr('noPresets'); allButton.disabled = true; return; }
     if (learningProfile) {
-      summary.textContent = 'Learning from ' + files.length + (files.length === 1 ? ' preset' : ' presets');
+      summary.textContent = tr('processing') + files.length + (files.length === 1 ? tr('presetOne') : tr('presetMany'));
       var learnedBytes = [], leftToLearn = files.length, learnFailed = 0;
       files.forEach(function (current) {
         readFile(current, function (readError, bytes) {
@@ -592,27 +666,27 @@
           }
           if (!--leftToLearn) {
             try {
-              if (!learnedBytes.length) throw new Error('No readable presets to learn from.');
+              if (!learnedBytes.length) throw new Error(tr('learnNone'));
               profileDocument = FstDowngrade.learnProfile(learnedBytes, profileVersionInput.value.trim() || null);
               profile = normalizeProfile(profileDocument);
               saveProfileButton.disabled = false;
               exportProfileButton.disabled = false;
-              profileStatus.textContent = 'Learned ' + profileDocument.preset_count + ' presets; profile is ready to save or export.';
-              summary.textContent = 'Learned ' + profileDocument.preset_count + ' presets' + (learnFailed ? ' · ' + learnFailed + ' unreadable' : '');
+              profileStatus.textContent = tr('learned') + profileDocument.preset_count + tr('learnedEnd');
+              summary.textContent = tr('learned') + profileDocument.preset_count + tr('presetMany') + (learnFailed ? ' · ' + learnFailed + tr('failed') : '');
             } catch (error) {
-              profileStatus.textContent = 'Profile learning failed: ' + (error.message || String(error));
-              summary.textContent = 'Profile learning failed';
+              profileStatus.textContent = tr('learnFailed') + (error.message || String(error));
+              summary.textContent = tr('learnFailed');
             }
             allButton.disabled = true;
             learningProfile = false;
             learnButton.setAttribute('aria-pressed', 'false');
-            dropTitle.textContent = 'Drop .fst files or a folder here';
+            dropTitle.textContent = tr('dropTitle');
           }
         });
       });
       return;
     }
-    summary.textContent = 'Processing ' + files.length + (files.length === 1 ? ' preset' : ' presets');
+    summary.textContent = tr('processing') + files.length + (files.length === 1 ? tr('presetOne') : tr('presetMany'));
     var pending = files.length, failed = 0, converted = 0;
     for (i = 0; i < files.length; i++) (function (current) {
       readFile(current, function (readError, bytes) {
@@ -626,7 +700,7 @@
         }
         pending--;
         if (!pending) {
-          summary.textContent = converted + ' converted · ' + (files.length - converted - failed) + ' unchanged · ' + failed + ' failed';
+          summary.textContent = converted + tr('converted') + (files.length - converted - failed) + tr('unchanged') + failed + tr('failed');
           allButton.disabled = outputs.length === 0;
         }
       });
