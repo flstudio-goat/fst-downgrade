@@ -23,7 +23,7 @@ jobs:
             package: windows
           - os: macos-15-intel
             package: mac-intel
-          - os: macos-latest
+          - os: macos-15-intel
             package: mac-arm
     steps:
       - uses: actions/checkout@v4
@@ -34,8 +34,13 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: "10.12"
         run: cargo build --release
+      - name: Build macOS Apple Silicon release binary
+        if: matrix.package == 'mac-arm'
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo build --release --target aarch64-apple-darwin
       - name: Build release binary
-        if: matrix.package != 'mac-intel'
+        if: matrix.package == 'windows'
         run: cargo build --release
       - name: Package Windows release
         if: matrix.package == 'windows'
@@ -52,7 +57,7 @@ jobs:
         if: matrix.package == 'mac-arm'
         run: |
           mkdir -p dist
-          tar -czf dist/fst-downgrade-mac-arm.tar.gz -C target/release fst-downgrade
+          tar -czf dist/fst-downgrade-mac-arm.tar.gz -C target/aarch64-apple-darwin/release fst-downgrade
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.package }}
