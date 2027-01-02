@@ -96,7 +96,7 @@ node --test test/core.test.js
 node scripts/build-web.js
 ```
 
-The shared synthetic fixtures assert byte-for-byte identical output from the Rust CLI, the JavaScript core, and the converter embedded in `index.html`. CI runs the tests on Windows, macOS Intel, and an Apple Silicon cross-compile from macOS Intel.
+The shared synthetic fixtures assert byte-for-byte identical output from the Rust CLI, the JavaScript core, and the converter embedded in `index.html`. Deterministic fuzz-style tests exercise every truncation of a valid preset and 512 random event streams in each implementation. CI runs the tests on Windows, macOS Intel, and an Apple Silicon cross-compile from macOS Intel.
 
 ## Credits and license
 

@@ -292,6 +292,40 @@ test('offline core rejects malformed input', () => {
   assert.throws(() => FST.convert(new Uint8Array([1, 2, 3]), '20.8.3.1574'), /not an FL Studio preset/);
 });
 
+test('parser and converter handle every truncation and deterministic random preset without crashes', () => {
+  const valid = newerEq2();
+  function invokeSafely(input) {
+    for (const operation of [() => FST.parse(input), () => FST.convert(input, '20.8.3.1574')]) {
+      try { operation(); }
+      catch (error) { assert.equal(error.name, 'Error', error.message); }
+    }
+  }
+  for (let end = 0; end < valid.length; end++) {
+    assert.doesNotThrow(() => invokeSafely(valid.subarray(0, end)));
+  }
+
+  let state = 0xA341316C;
+  for (let test = 0; test < 512; test++) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    const length = state % 192;
+    const input = new Uint8Array(22 + length);
+    input.set([70, 76, 104, 100, 6, 0, 0, 0, 64, 0, 1, 0, 96, 0, 70, 76, 100, 116], 0);
+    input[18] = length & 255;
+    input[19] = length >>> 8 & 255;
+    input[20] = length >>> 16 & 255;
+    input[21] = length >>> 24 & 255;
+    for (let i = 0; i < length; i++) {
+      state = (state ^ (state << 13)) >>> 0;
+      state = (state ^ (state >>> 17)) >>> 0;
+      state = (state ^ (state << 5)) >>> 0;
+      input[22 + i] = state & 255;
+    }
+    assert.doesNotThrow(() => invokeSafely(input));
+  }
+});
+
 function cliPath() {
   const cliName = process.platform === 'win32' ? 'fst-downgrade.exe' : 'fst-downgrade';
   return path.resolve('target', 'debug', cliName);

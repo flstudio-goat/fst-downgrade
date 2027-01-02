@@ -1626,6 +1626,42 @@ mod tests {
     }
 
     #[test]
+    fn parser_and_converter_do_not_panic_on_truncated_or_random_inputs() {
+        let valid = fixture();
+        for end in 0..valid.len() {
+            let input = &valid[..end];
+            assert!(std::panic::catch_unwind(|| {
+                let _ = parse(input);
+                let _ = convert(input, "20.8.3.1574", None);
+            })
+            .is_ok());
+        }
+
+        let mut state = 0xA341_316Cu32;
+        for _ in 0..512 {
+            let length = (state % 192) as usize;
+            let mut input = b"FLhd".to_vec();
+            input.extend(6u32.to_le_bytes());
+            input.extend(64u16.to_le_bytes());
+            input.extend(1u16.to_le_bytes());
+            input.extend(96u16.to_le_bytes());
+            input.extend(b"FLdt");
+            input.extend((length as u32).to_le_bytes());
+            for _ in 0..length {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                input.push(state as u8);
+            }
+            assert!(std::panic::catch_unwind(|| {
+                let _ = parse(&input);
+                let _ = convert(&input, "20.8.3.1574", None);
+            })
+            .is_ok());
+        }
+    }
+
+    #[test]
     fn plugin_reports_use_the_four_documented_states() {
         let bytes = fixture();
         let report = |profile: Option<Profile>| {
