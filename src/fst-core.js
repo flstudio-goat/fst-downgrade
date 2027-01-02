@@ -159,6 +159,51 @@
     }
     return offset === data.length;
   }
+  function learnProfile(files, flVersion) {
+    var events = {}, wrappers = {}, plugins = {}, total = 0, i, j;
+    for (i = 0; i < files.length; i++) {
+      var bytes = files[i].bytes || files[i], preset = parse(bytes), current = null;
+      total++;
+      for (j = 0; j < preset.events.length; j++) {
+        var event = preset.events[j], data = bytes.subarray(event.dataStart, event.dataEnd);
+        events[event.id] = true;
+        if (event.id === 201) {
+          var internal = decodeText(data);
+          if (!plugins[internal]) plugins[internal] = { internal: internal, name: internal, settings_version: null, presets: 0 };
+          current = internal;
+        } else if (event.id === 203 && current === 'Fruity Wrapper') {
+          plugins[current].name = decodeText(data);
+        } else if (event.id === 213 && current) {
+          if (data.length >= 4) {
+            var version = u32(data, 0), item = plugins[current];
+            item.presets++;
+            if (item.settings_version === null || version > item.settings_version) item.settings_version = version;
+            if (current === 'Fruity Wrapper') {
+              var offset = 4;
+              while (offset + 12 <= data.length) {
+                var id = u32(data, offset);
+                var size = u32(data, offset + 4) + u32(data, offset + 8) * 4294967296;
+                if (size > Number.MAX_SAFE_INTEGER || offset + 12 + size > data.length) break;
+                wrappers[id] = true;
+                offset += 12 + size;
+              }
+            }
+          }
+        } else if (event.id === 98 && preset.format === 64) {
+          current = null;
+        }
+      }
+    }
+    if (!total) throw new Error('No valid .fst presets were found to learn from.');
+    return {
+      schema_version: 1,
+      fl_version: flVersion || null,
+      preset_count: total,
+      known_event_ids: Object.keys(events).map(Number).sort(function (a, b) { return a - b; }),
+      wrapper_chunk_ids: Object.keys(wrappers).map(Number).sort(function (a, b) { return a - b; }),
+      plugins: Object.keys(plugins).sort().map(function (key) { return plugins[key]; })
+    };
+  }
   function convert(input, target, profile) {
     target = target || '20.8.3.1574';
     var targetVersion = versionParts(target), preset = parse(input), bytes = input;
@@ -257,7 +302,7 @@
     };
   }
 
-  var api = { parse: parse, convert: convert, versionParts: versionParts };
+  var api = { parse: parse, convert: convert, learnProfile: learnProfile, versionParts: versionParts };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FstDowngrade = api;
 }(typeof window !== 'undefined' ? window : this));

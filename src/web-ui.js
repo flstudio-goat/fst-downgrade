@@ -1,7 +1,13 @@
 (function () {
   'use strict';
   var input = document.getElementById('files');
-  var profileInput = document.getElementById('profile');
+  var profileInput = document.getElementById('profile-import');
+  var profileVersionInput = document.getElementById('profile-version');
+  var learnButton = document.getElementById('learn-profile');
+  var saveProfileButton = document.getElementById('save-profile');
+  var exportProfileButton = document.getElementById('export-profile');
+  var profileStatus = document.getElementById('profile-status');
+  var dropTitle = document.getElementById('drop-title');
   var targetInput = document.getElementById('target');
   var drop = document.getElementById('drop');
   var results = document.getElementById('results');
@@ -10,9 +16,15 @@
   var allButton = document.getElementById('download-all');
   var outputs = [];
   var profile = null;
+  var profileDocument = null;
+  var learningProfile = false;
   var savedTarget = '';
   try { savedTarget = localStorage.getItem('fst-downgrade-target') || ''; } catch (_) {}
   if (savedTarget) targetInput.value = savedTarget;
+  try {
+    var savedProfile = localStorage.getItem('fst-downgrade-profile');
+    if (savedProfile) setProfile(JSON.parse(savedProfile), 'Saved profile loaded from this device.');
+  } catch (_) {}
 
   function readFile(file, callback) {
     var reader = new FileReader();
@@ -29,15 +41,40 @@
     for (i = 0; i < json.plugins.length; i++) plugins[json.plugins[i].internal] = json.plugins[i];
     return { known_event_ids: known, plugins: plugins, wrapper_chunk_ids: json.wrapper_chunk_ids || [] };
   }
+  function setProfile(json, message) {
+    profile = normalizeProfile(json);
+    profileDocument = json;
+    saveProfileButton.disabled = false;
+    exportProfileButton.disabled = false;
+    profileStatus.textContent = message;
+  }
+  learnButton.addEventListener('click', function () {
+    learningProfile = !learningProfile;
+    learnButton.setAttribute('aria-pressed', learningProfile ? 'true' : 'false');
+    dropTitle.textContent = learningProfile ? 'Drop the FL Studio Presets folder to learn a profile' : 'Drop .fst files or a folder here';
+  });
+  saveProfileButton.addEventListener('click', function () {
+    if (!profileDocument) return;
+    try {
+      localStorage.setItem('fst-downgrade-profile', JSON.stringify(profileDocument));
+      profileStatus.textContent = 'Profile saved on this device.';
+    } catch (error) {
+      profileStatus.textContent = 'Could not save profile: ' + (error.message || String(error));
+    }
+  });
+  exportProfileButton.addEventListener('click', function () {
+    if (!profileDocument) return;
+    download('fl-profile.json', new Blob([JSON.stringify(profileDocument, null, 2)], { type: 'application/json' }), 'application/json');
+  });
   profileInput.addEventListener('change', function () {
     var file = profileInput.files && profileInput.files[0];
-    if (!file) { profile = null; return; }
+    if (!file) return;
     var reader = new FileReader();
     reader.onload = function () {
-      try { profile = normalizeProfile(JSON.parse(reader.result)); }
-      catch (error) { profile = null; window.alert('Profile not loaded: ' + error.message); }
+      try { setProfile(JSON.parse(reader.result), 'Imported CLI-compatible profile: ' + file.name); }
+      catch (error) { profileStatus.textContent = 'Profile not loaded: ' + error.message; }
     };
-    reader.onerror = function () { profile = null; window.alert('Could not read the profile file.'); };
+    reader.onerror = function () { profileStatus.textContent = 'Could not read the profile file.'; };
     reader.readAsText(file);
   });
   targetInput.addEventListener('change', function () {
@@ -99,6 +136,40 @@
     }
     cards.innerHTML = ''; outputs = []; results.hidden = false;
     if (!files.length) { summary.textContent = 'No .fst files selected'; allButton.disabled = true; return; }
+    if (learningProfile) {
+      summary.textContent = 'Learning from ' + files.length + (files.length === 1 ? ' preset' : ' presets');
+      var learnedBytes = [], leftToLearn = files.length, learnFailed = 0;
+      files.forEach(function (current) {
+        readFile(current, function (readError, bytes) {
+          if (readError) {
+            learnFailed++;
+            showCard(current, null, readError);
+          } else {
+            try { learnedBytes.push(bytes); }
+            catch (error) { learnFailed++; showCard(current, null, error); }
+          }
+          if (!--leftToLearn) {
+            try {
+              if (!learnedBytes.length) throw new Error('No readable presets to learn from.');
+              profileDocument = FstDowngrade.learnProfile(learnedBytes, profileVersionInput.value.trim() || null);
+              profile = normalizeProfile(profileDocument);
+              saveProfileButton.disabled = false;
+              exportProfileButton.disabled = false;
+              profileStatus.textContent = 'Learned ' + profileDocument.preset_count + ' presets; profile is ready to save or export.';
+              summary.textContent = 'Learned ' + profileDocument.preset_count + ' presets' + (learnFailed ? ' · ' + learnFailed + ' unreadable' : '');
+            } catch (error) {
+              profileStatus.textContent = 'Profile learning failed: ' + (error.message || String(error));
+              summary.textContent = 'Profile learning failed';
+            }
+            allButton.disabled = true;
+            learningProfile = false;
+            learnButton.setAttribute('aria-pressed', 'false');
+            dropTitle.textContent = 'Drop .fst files or a folder here';
+          }
+        });
+      });
+      return;
+    }
     summary.textContent = 'Processing ' + files.length + (files.length === 1 ? ' preset' : ' presets');
     var pending = files.length, failed = 0, converted = 0;
     for (i = 0; i < files.length; i++) (function (current) {

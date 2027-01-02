@@ -54,6 +54,18 @@ test('profiles report unfamiliar plugins and may supply learned wrapper chunk ID
   assert.equal(noWrapper.wrappersFixed, 0);
 });
 
+test('web profile learning emits the CLI JSON schema', () => {
+  const learned = FST.learnProfile([newerEq2()], '25.1.6.4997');
+  assert.deepEqual(learned.known_event_ids, [28, 159, 169, 199, 201, 213]);
+  assert.equal(learned.fl_version, '25.1.6.4997');
+  assert.deepEqual(learned.plugins, [{
+    internal: 'Fruity Parametric EQ 2',
+    name: 'Fruity Parametric EQ 2',
+    settings_version: 8,
+    presets: 1
+  }]);
+});
+
 test('a learned profile never removes protected events', () => {
   const profile = { known_event_ids: { 159: true, 199: true }, wrapper_chunk_ids: [], plugins: {} };
   const result = FST.convert(newerEq2(), '20.8.3.1574', profile);
@@ -96,6 +108,7 @@ test('CLI learns a profile by scanning an FL preset folder', (t) => {
     assert.ok(profile.known_event_ids.includes(169));
     assert.equal(profile.plugins[0].internal, 'Fruity Parametric EQ 2');
     assert.equal(profile.plugins[0].settings_version, 8);
+    assert.deepEqual(profile, FST.learnProfile([newerEq2()], null));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

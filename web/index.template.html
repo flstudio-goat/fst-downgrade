@@ -54,12 +54,21 @@
       <label>Target FL Studio version
         <input id="target" type="text" value="20.8.3.1574" autocomplete="off" spellcheck="false">
       </label>
-      <label>Optional learned profile (.json)
-        <input id="profile" type="file" accept=".json,application/json">
+      <label>Installed FL version for profile (optional)
+        <input id="profile-version" type="text" placeholder="e.g. 20.8.3.1574" autocomplete="off" spellcheck="false">
       </label>
     </div>
+    <div class="actions">
+      <button id="learn-profile" class="secondary" type="button">Learn profile from dropped presets folder</button>
+      <button id="save-profile" class="secondary" type="button" disabled>Save profile on this device</button>
+      <button id="export-profile" class="secondary" type="button" disabled>Export profile</button>
+      <label class="button secondary">Import CLI profile
+        <input id="profile-import" type="file" accept=".json,application/json">
+      </label>
+      <span id="profile-status" role="status" aria-live="polite">No learned profile loaded.</span>
+    </div>
     <div id="drop" role="button" tabindex="0" aria-label="Drop or select FL Studio preset files">
-      <strong>Drop .fst files or a folder here</strong>
+      <strong id="drop-title">Drop .fst files or a folder here</strong>
       <span>Files stay in this browser. Original presets are never changed.</span>
       <label style="margin-top:14px">Choose presets or a folder
         <input id="files" type="file" multiple accept=".fst" webkitdirectory>
