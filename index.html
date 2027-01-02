@@ -18,8 +18,12 @@
     .panel { padding:22px; margin:18px 0; }
     .settings { display:flex; flex-wrap:wrap; gap:16px; align-items:end; }
     label { display:block; color:var(--muted); font-size:13px; font-weight:600; }
-    input[type=text] { display:block; margin-top:6px; width:220px; padding:11px 12px; color:var(--text); background:#0b1018; border:1px solid var(--line); border-radius:9px; font:inherit; }
+    input[type=text],input[type=search],select { display:block; margin-top:6px; min-width:190px; padding:11px 12px; color:var(--text); background:#0b1018; border:1px solid var(--line); border-radius:9px; font:inherit; }
     input[type=file] { display:block; max-width:100%; margin-top:8px; color:var(--muted); }
+    .safe-mode-toggle { margin-top:14px; display:flex; align-items:center; gap:9px; color:var(--text); }
+    .safe-mode-toggle input { width:18px; height:18px; }
+    .slot-choice { display:flex; align-items:flex-start; gap:8px; margin-top:6px; color:var(--text); font-weight:500; }
+    .slot-choice input { margin-top:4px; }
     button,.button { display:inline-block; padding:10px 15px; border:1px solid #416aaa; border-radius:9px; color:#071321; background:var(--blue); font:700 14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; text-decoration:none; cursor:pointer; }
     button.secondary { color:var(--text); background:#1b2534; border-color:var(--line); }
     button:disabled { opacity:.45; cursor:not-allowed; }
@@ -27,51 +31,100 @@
     #drop.over { border-color:var(--blue); background:#14223a; }
     #drop strong { display:block; margin-bottom:4px; font-size:18px; }
     .row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; }
+    .filters { display:flex; flex-wrap:wrap; align-items:end; gap:12px; margin-top:18px; }
+    #progress-area { margin-top:14px; }
+    progress { display:block; width:100%; height:12px; margin:7px 0; accent-color:var(--blue); }
+    #progress-text { color:var(--muted); font-size:13px; }
     #cards { display:grid; gap:12px; margin-top:16px; }
     .card { padding:16px 18px; min-width:0; }
     .card h2 { overflow-wrap:anywhere; margin:0; font-size:16px; }
     .badge { display:inline-block; padding:2px 8px; margin:8px 5px 0 0; border-radius:999px; background:#1c2938; color:var(--muted); font-size:12px; }
-    .badge.ok { color:var(--green); }.badge.warn { color:var(--amber); }.badge.missing,.badge.failed { color:var(--red); }
+    .badge.ready { color:var(--green); }.badge.may_reset { color:var(--amber); }.badge.missing,.badge.failed { color:var(--red); }.badge.unknown { color:var(--muted); }
     .plugin { margin-top:10px; padding-top:9px; border-top:1px solid var(--line); font-size:13px; }
     .plugin span { font-weight:700; }
     .plugin p { font-size:13px; margin:2px 0 0; }
+    .event-diff { margin-top:12px; border-top:1px solid var(--line); padding-top:9px; color:var(--muted); font-size:13px; }
+    .event-diff summary { color:var(--blue); cursor:pointer; font-weight:700; }
+    .event-diff ul { padding-left:22px; overflow-wrap:anywhere; }
     .actions { margin-top:12px; display:flex; flex-wrap:wrap; gap:8px; }
     .foot { font-size:13px; margin-top:24px; }
     .notice { border-left:3px solid var(--amber); padding-left:12px; color:var(--muted); }
     [hidden] { display:none !important; }
-    @media(max-width:560px) { main{padding-top:30px}.panel{padding:16px}h1{font-size:36px}.settings label{width:100%}input[type=text]{width:100%} }
+    :focus { outline:3px solid var(--blue); outline-offset:3px; }
+    #drop:focus { box-shadow:0 0 0 3px rgba(121,170,255,.25); }
+    @media(max-width:560px) { main{padding-top:30px}.panel{padding:16px}h1{font-size:36px}.settings label,.filters label{width:100%}input[type=text],input[type=search],select{width:100%} }
   </style>
 </head>
 <body>
 <main>
   <header>
+    <button id="language-toggle" class="secondary" type="button" aria-label="Switch to Polish">Polski</button>
     <div class="eyebrow">Local only · no upload</div>
     <h1>FST Downgrade</h1>
     <p>Prepare FL Studio presets for an older target and see what is known, uncertain, or missing.</p>
   </header>
   <section class="panel">
     <div class="settings">
-      <label>Target FL Studio version
+      <label><span data-i18n="targetLabel">Target FL Studio version</span>
         <input id="target" type="text" value="20.8.3.1574" autocomplete="off" spellcheck="false">
       </label>
-      <label>Optional learned profile (.json)
-        <input id="profile" type="file" accept=".json,application/json">
+      <label><span data-i18n="profileVersionLabel">Installed FL version for profile (optional)</span>
+        <input id="profile-version" type="text" placeholder="e.g. 20.8.3.1574" autocomplete="off" spellcheck="false">
       </label>
     </div>
-    <div id="drop" role="button" tabindex="0" aria-label="Drop or select FL Studio preset files">
-      <strong>Drop .fst files or a folder here</strong>
-      <span>Files stay in this browser. Original presets are never changed.</span>
-      <label style="margin-top:14px">Choose presets or a folder
+    <div class="actions">
+      <button id="learn-profile" class="secondary" type="button" data-i18n="learnButton">Learn profile from dropped presets folder</button>
+      <button id="save-profile" class="secondary" type="button" disabled data-i18n="saveProfile">Save profile on this device</button>
+      <button id="export-profile" class="secondary" type="button" disabled data-i18n="exportProfile">Export profile</button>
+      <label class="button secondary"><span data-i18n="importProfile">Import CLI profile</span>
+        <input id="profile-import" type="file" accept=".json,application/json">
+      </label>
+      <span id="profile-status" role="status" aria-live="polite" data-i18n="noProfile">No learned profile loaded.</span>
+    </div>
+    <label class="safe-mode-toggle"><input id="safe-mode" type="checkbox">
+      <span data-i18n="safeModeLabel">Enable safe mode (off by default)</span>
+    </label>
+    <p data-i18n="safeModeHint">Choose plugin slots to remove. Only missing slots are preselected when a profile is loaded; may reset and unknown plugins stay.</p>
+    <div id="drop" role="button" tabindex="0" aria-keyshortcuts="Enter Space" aria-label="Drop or select FL Studio preset files">
+      <strong id="drop-title" data-i18n="dropTitle">Drop .fst files or a folder here</strong>
+      <span data-i18n="dropPrivacy">Files stay in this browser. Original presets are never changed.</span>
+      <label style="margin-top:14px"><span data-i18n="choosePresets">Choose presets or a folder</span>
         <input id="files" type="file" multiple accept=".fst" webkitdirectory>
       </label>
     </div>
-    <p class="notice">Preset conversion is best-effort. Plugin availability and state compatibility cannot be guaranteed; test outputs in an empty FL project.</p>
+    <p class="notice" data-i18n="warning">Preset conversion is best-effort. Plugin availability and state compatibility cannot be guaranteed; test outputs in an empty FL project.</p>
   </section>
   <section id="results" class="panel" hidden>
-    <div class="row"><div><strong id="summary">0 presets</strong><p id="local-status">Processing runs only on this device.</p></div><button id="download-all" disabled>Download all (.zip)</button></div>
+    <div class="row"><div><strong id="summary" aria-live="polite">0 presets</strong><p id="local-status" data-i18n="localStatus">Processing runs only on this device.</p></div><button id="download-all" disabled data-i18n="downloadAll">Download all (.zip)</button></div>
+    <div id="progress-area" hidden>
+      <label for="progress" data-i18n="progressLabel">Processing progress</label>
+      <progress id="progress" value="0" max="1"></progress>
+      <span id="progress-text" aria-live="polite"></span>
+    </div>
+    <div class="filters">
+      <label><span data-i18n="searchLabel">Search presets or plugins</span><input id="filter-text" type="search" autocomplete="off"></label>
+      <label><span data-i18n="conversionFilter">Conversion status</span>
+        <select id="conversion-filter">
+          <option value="all" data-i18n="filterAll">All presets</option>
+          <option value="converted" data-i18n="filterConverted">Converted</option>
+          <option value="unchanged" data-i18n="filterUnchanged">Unchanged</option>
+          <option value="failed" data-i18n="filterFailed">Failed</option>
+        </select>
+      </label>
+      <label><span data-i18n="pluginFilter">Plugin status</span>
+        <select id="plugin-filter">
+          <option value="all" data-i18n="filterAll">All presets</option>
+          <option value="ready" data-i18n="status_ready">ready</option>
+          <option value="may_reset" data-i18n="status_may_reset">may reset</option>
+          <option value="missing" data-i18n="status_missing">missing</option>
+          <option value="unknown" data-i18n="status_unknown">unknown</option>
+        </select>
+      </label>
+    </div>
     <div id="cards"></div>
+    <p id="filter-empty" hidden data-i18n="noFilterMatches">No presets match these filters.</p>
   </section>
-  <p class="foot">No files or profile data are sent anywhere. This tool is not affiliated with Image-Line.</p>
+  <p class="foot" data-i18n="footer">No files or profile data are sent anywhere. This tool is not affiliated with Image-Line.</p>
 </main>
 <script>
 (function (root) {
@@ -104,7 +157,7 @@
     if (data.length >= 2 && data.length % 2 === 0 && data[1] === 0) {
       for (i = 0; i + 1 < data.length; i += 2) s += String.fromCharCode(data[i] | data[i + 1] << 8);
     } else if (typeof TextDecoder !== 'undefined') {
-      s = new TextDecoder('utf-8').decode(data);
+      s = new TextDecoder('utf-8').decode(data instanceof Uint8Array ? data : new Uint8Array(data));
     } else {
       for (i = 0; i < data.length; i++) s += String.fromCharCode(data[i]);
     }
@@ -184,42 +237,69 @@
   function readString(bytes, event) {
     return decodeText(bytes.subarray(event.dataStart, event.dataEnd));
   }
+  function describeEventData(id, data) {
+    if (id < 64 && data.length) return String(data[0]);
+    if (id < 128 && data.length >= 2) return String(data[0] | data[1] << 8);
+    if (id < 192 && data.length >= 4) return String(u32(data, 0));
+    if (id === 199 || id === 201 || id === 203) return decodeText(data);
+    var hex = [], i;
+    for (i = 0; i < Math.min(12, data.length); i++) hex.push(('0' + data[i].toString(16)).slice(-2).toUpperCase());
+    return data.length + ' bytes [' + hex.join(' ') + (data.length > 12 ? ' …' : '') + ']';
+  }
   function knownPluginEvents(preset, bytes, profile) {
-    var plugins = [], current = null, i, event, internal, plugin;
+    var plugins = [], current = null, blockStart = null, stateCount = 0, blockAmbiguous = false;
+    var stateMalformed = false, i, event, internal, plugin;
     for (i = 0; i < preset.events.length; i++) {
       event = preset.events[i];
       if (event.id === 201) {
+        if (current !== null) {
+        current.slotIssue = 'another plugin began before this block ended';
+          blockAmbiguous = true;
+        }
         internal = readString(bytes, event);
-        plugin = { internal: internal, name: internal, slot: null, settingsVersion: null, status: 'unknown', note: '' };
+        plugin = { internal: internal, name: internal, slot: null, slotRange: null, slotRemovable: false,
+          slotIssue: null, settingsVersion: null, status: 'unknown', note: '' };
         if (profile && profile.plugins && profile.plugins[internal]) plugin.name = profile.plugins[internal].name || internal;
         plugins.push(plugin); current = plugin;
+        blockStart = i; stateCount = 0; stateMalformed = false;
       } else if (event.id === 203 && current) {
         current.name = readString(bytes, event) || current.name;
       } else if (event.id === 213 && current) {
+        stateCount++;
         if (event.dataEnd - event.dataStart >= 4) current.settingsVersion = u32(bytes, event.dataStart);
+        else stateMalformed = true;
       } else if (event.id === 98 && preset.format === 64 && current) {
-        current.slot = event.value + 1; current = null;
+        current.slot = event.value + 1;
+        if (blockAmbiguous) current.slotIssue = 'another plugin began before this block ended';
+        else {
+          current.slotRange = { start: blockStart, end: i };
+          current.slotRemovable = true;
+          if (stateCount !== 1 || stateMalformed) current.slotIssue = 'expected exactly one readable plugin state event';
+        }
+        current = null; blockStart = null; stateCount = 0; stateMalformed = false; blockAmbiguous = false;
       }
     }
+    if (current) current.slotIssue = 'plugin block has no matching slot marker';
     for (i = 0; i < plugins.length; i++) {
       plugin = plugins[i];
       if (!profile) {
-        plugin.note = 'No learned FL Studio profile loaded; plugin availability is unknown.';
+        plugin.note = 'No learned target profile is loaded, so availability and settings compatibility are unknown.';
       } else if (!profile.plugins || !profile.plugins[plugin.internal]) {
         plugin.status = 'missing';
-        plugin.note = plugin.name + ' was not found in the learned FL Studio presets; it may be a third-party plugin.';
+        plugin.note = plugin.name + ' was not observed in the learned target presets; it may be unavailable or a third-party plugin.';
       } else {
         var maxVersion = profile.plugins[plugin.internal].settings_version;
         if (plugin.settingsVersion === null) {
-          plugin.status = 'warn'; plugin.note = 'Could not read the plugin settings version.';
+          plugin.status = 'may_reset'; plugin.note = 'Could not read the plugin settings version.';
         } else if (maxVersion !== null && maxVersion !== undefined && plugin.settingsVersion > maxVersion) {
-          plugin.status = 'warn';
+          plugin.status = 'may_reset';
           plugin.note = 'Settings format ' + plugin.settingsVersion + ' is newer than the learned format ' + maxVersion + '; settings may reset or fail to load.';
         } else {
-          plugin.status = 'ok';
-          plugin.note = 'Plugin and settings format were observed in the learned FL Studio presets.';
+          plugin.status = 'ready';
+          plugin.note = 'This plugin and settings format were observed in the learned target presets; loading is not guaranteed.';
         }
       }
+      if (plugin.slotIssue) plugin.note += (plugin.note ? ' ' : '') + 'Safe removal unavailable: ' + plugin.slotIssue + '.';
     }
     return plugins;
   }
@@ -235,13 +315,153 @@
     }
     return offset === data.length;
   }
-  function convert(input, target, profile) {
+  function learnProfile(files, flVersion) {
+    var events = {}, wrappers = {}, plugins = {}, total = 0, i, j;
+    for (i = 0; i < files.length; i++) {
+      var bytes = files[i].bytes || files[i], preset = parse(bytes), current = null;
+      total++;
+      for (j = 0; j < preset.events.length; j++) {
+        var event = preset.events[j], data = bytes.subarray(event.dataStart, event.dataEnd);
+        events[event.id] = true;
+        if (event.id === 201) {
+          var internal = decodeText(data);
+          if (!plugins[internal]) plugins[internal] = { internal: internal, name: internal, settings_version: null, presets: 0 };
+          current = internal;
+        } else if (event.id === 203 && current === 'Fruity Wrapper') {
+          plugins[current].name = decodeText(data);
+        } else if (event.id === 213 && current) {
+          if (data.length >= 4) {
+            var version = u32(data, 0), item = plugins[current];
+            item.presets++;
+            if (item.settings_version === null || version > item.settings_version) item.settings_version = version;
+            if (current === 'Fruity Wrapper') {
+              var offset = 4;
+              while (offset + 12 <= data.length) {
+                var id = u32(data, offset);
+                var size = u32(data, offset + 4) + u32(data, offset + 8) * 4294967296;
+                if (size > Number.MAX_SAFE_INTEGER || offset + 12 + size > data.length) break;
+                wrappers[id] = true;
+                offset += 12 + size;
+              }
+            }
+          }
+        } else if (event.id === 98 && preset.format === 64) {
+          current = null;
+        }
+      }
+    }
+    if (!total) throw new Error('No valid .fst presets were found to learn from.');
+    return {
+      schema_version: 1,
+      fl_version: flVersion || null,
+      preset_count: total,
+      known_event_ids: Object.keys(events).map(Number).sort(function (a, b) { return a - b; }),
+      wrapper_chunk_ids: Object.keys(wrappers).map(Number).sort(function (a, b) { return a - b; }),
+      plugins: Object.keys(plugins).sort().map(function (key) { return plugins[key]; })
+    };
+  }
+  function utf8Bytes(text) {
+    if (typeof TextEncoder !== 'undefined') return Array.prototype.slice.call(new TextEncoder().encode(text));
+    var encoded = unescape(encodeURIComponent(text)), bytes = [], i;
+    for (i = 0; i < encoded.length; i++) bytes.push(encoded.charCodeAt(i));
+    return bytes;
+  }
+  function crc32(bytes) {
+    var crc = -1, i, j;
+    for (i = 0; i < bytes.length; i++) {
+      crc ^= bytes[i];
+      for (j = 0; j < 8; j++) crc = (crc >>> 1) ^ (-(crc & 1) & 0xedb88320);
+    }
+    return (crc ^ -1) >>> 0;
+  }
+  function zip(files) {
+    if (files.length > 65535) throw new Error('ZIP archives cannot contain more than 65,535 presets.');
+    var local = [], central = [], offset = 0, i;
+    function u16(out, value) { out.push(value & 255, value >>> 8 & 255); }
+    function u32(out, value) { out.push(value & 255, value >>> 8 & 255, value >>> 16 & 255, value >>> 24 & 255); }
+    for (i = 0; i < files.length; i++) {
+      var file = files[i];
+      var path = String(file.archiveName || file.name).replace(/\\/g, '/').replace(/^\/+/, '');
+      var parts = path.split('/');
+      if (!path || parts.some(function (part) { return !part || part === '.' || part === '..'; })) throw new Error('Invalid ZIP entry path.');
+      var name = utf8Bytes(path), data = Array.prototype.slice.call(file.data);
+      if (data.length > 4294967295 || offset > 4294967295) throw new Error('ZIP64-sized files are not supported.');
+      var crc = crc32(data);
+      var lh = [80, 75, 3, 4]; u16(lh, 20); u16(lh, 0x0800); u16(lh, 0); u16(lh, 0); u16(lh, 0);
+      u32(lh, crc); u32(lh, data.length); u32(lh, data.length); u16(lh, name.length); u16(lh, 0);
+      local.push(new Uint8Array(lh.concat(name, data)));
+      var ch = [80, 75, 1, 2]; u16(ch, 20); u16(ch, 20); u16(ch, 0x0800); u16(ch, 0); u16(ch, 0); u16(ch, 0);
+      u32(ch, crc); u32(ch, data.length); u32(ch, data.length); u16(ch, name.length); u16(ch, 0); u16(ch, 0);
+      u16(ch, 0); u16(ch, 0); u32(ch, 0); u32(ch, offset);
+      central.push(new Uint8Array(ch.concat(name)));
+      offset += lh.length + name.length + data.length;
+    }
+    var directorySize = central.reduce(function (sum, chunk) { return sum + chunk.length; }, 0);
+    if (offset > 4294967295 || directorySize > 4294967295) throw new Error('ZIP64-sized archives are not supported.');
+    var end = [80, 75, 5, 6]; u16(end, 0); u16(end, 0); u16(end, files.length); u16(end, files.length);
+    u32(end, directorySize); u32(end, offset); u16(end, 0);
+    var chunks = local.concat(central, [new Uint8Array(end)]);
+    var total = chunks.reduce(function (sum, chunk) { return sum + chunk.length; }, 0);
+    var output = new Uint8Array(total), at = 0;
+    for (i = 0; i < chunks.length; i++) { output.set(chunks[i], at); at += chunks[i].length; }
+    return output;
+  }
+  function createReport(input, result) {
+    function safeVersion(version) {
+      return typeof version === 'string' && /^\d+(?:\.\d+){2,3}$/.test(version) ? version : 'unknown';
+    }
+    function safePluginName(name) {
+      if (typeof name !== 'string' || /[\\/]/.test(name)) return '[name omitted]';
+      return name.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 128);
+    }
+    var preset = parse(input);
+    return {
+      schema_version: 1,
+      source_version: safeVersion(result.fromVersion),
+      target_version: safeVersion(result.toVersion),
+      kind: result.kind,
+      plugins: result.plugins.map(function (plugin) {
+        return {
+          name: safePluginName(plugin.name),
+          status: plugin.status,
+          settings_version: plugin.settingsVersion,
+          slot: plugin.slot
+        };
+      }),
+      event_ids: preset.events.map(function (event) { return event.id; }),
+      changes: result.changes.map(function (change) {
+        return { event_index: change.event_index, event_id: change.event_id, action: change.action };
+      })
+    };
+  }
+  function convert(input, target, profile, dropSlots) {
     target = target || '20.8.3.1574';
     var targetVersion = versionParts(target), preset = parse(input), bytes = input;
     var versionEvent = null, i, e, from = 'unknown';
     for (i = 0; i < preset.events.length; i++) if (preset.events[i].id === 199) { versionEvent = preset.events[i]; from = readString(bytes, versionEvent); break; }
     if (!versionEvent) throw new Error('This preset has no FL Studio version event (ID 199).');
     var plugins = knownPluginEvents(preset, bytes, profile);
+    var dropEvents = {}, warnings = [], requestedSlots = dropSlots || [], selected = {};
+    for (i = 0; i < requestedSlots.length; i++) selected[Number(requestedSlots[i])] = true;
+    Object.keys(selected).forEach(function (slotKey) {
+      var slot = Number(slotKey), found = false;
+      for (var pluginIndex = 0; pluginIndex < plugins.length; pluginIndex++) {
+        var candidate = plugins[pluginIndex];
+        if (candidate.slot !== slot) continue;
+        found = true;
+        if (!candidate.slotRemovable || !candidate.slotRange) {
+          warnings.push('Slot ' + slot + ' was not removed because its plugin block boundaries are ambiguous.');
+        } else {
+          if (candidate.slotIssue) warnings.push('Slot ' + slot + ' state appears malformed (' + candidate.slotIssue + '); removing it because this slot was explicitly selected.');
+          for (var eventIndex = candidate.slotRange.start; eventIndex < candidate.slotRange.end; eventIndex++) {
+            var eventId = preset.events[eventIndex].id;
+            if (eventId !== 159 && eventId !== 199) dropEvents[eventIndex] = slot;
+          }
+        }
+        break;
+      }
+      if (!found) warnings.push('Slot ' + slot + ' was not removed because it could not be identified in this preset.');
+    });
     var pluginForState = {}, current = -1;
     for (i = 0; i < preset.events.length; i++) {
       e = preset.events[i];
@@ -264,11 +484,11 @@
     var sourceMajor = Number((from.split('.')[0] || 0));
     var legacyStrip = sourceMajor > targetVersion[0], hasLegacy = false;
     for (i = 0; i < preset.events.length; i++) if (legacyStrip && LEGACY_STRIP[preset.events[i].id]) hasLegacy = true;
-    var needsChange = newer || isPre24 && (has169 || hasEq8) || unknown || hasLegacy;
+    var needsChange = newer || isPre24 && (has169 || hasEq8) || unknown || hasLegacy || Object.keys(dropEvents).length > 0;
     var kind = preset.format === 48 || preset.format === 32 ? 'plugin' : preset.format === 64 ? 'mixer' : 'preset';
     if (!needsChange) return {
       output: input.slice(), fromVersion: from, toVersion: from, kind: kind, plugins: plugins,
-      removedIds: [], wrappersFixed: 0, settingsFixed: 0, warnings: [], changed: false
+      removedIds: [], changes: [], wrappersFixed: 0, settingsFixed: 0, warnings: warnings, changed: false
     };
 
     var wrapperIds = {};
@@ -277,7 +497,7 @@
       wrapperIds = {};
       for (i = 0; i < profile.wrapper_chunk_ids.length; i++) wrapperIds[profile.wrapper_chunk_ids[i]] = true;
     }
-    var body = [], removed = {}, warnings = [], wrappersFixed = 0, settingsFixed = 0, foundVersion = false;
+    var body = [], removed = {}, changes = [], wrappersFixed = 0, settingsFixed = 0, foundVersion = false;
     if (targetVersion[0] < 12) warnings.push('Targets older than FL 12 may not read UTF-16 text from newer presets.');
     if (targetVersion.length === 3) {
       for (i = 0; i < preset.events.length; i++) if (preset.events[i].id === 159) {
@@ -289,18 +509,41 @@
     var versionIsUtf16 = versionData.length >= 2 && versionData.length % 2 === 0 && versionData[1] === 0;
     for (i = 0; i < preset.events.length; i++) {
       e = preset.events[i];
-      if (legacyStrip && LEGACY_STRIP[e.id]) { removed[e.id] = true; continue; }
-      if (isPre24 && e.id === 169) { removed[169] = true; continue; }
+      if (dropEvents[i] !== undefined) {
+        removed[e.id] = true;
+        changes.push({ event_index: i, event_id: e.id, action: 'removed',
+          before: 'slot ' + dropEvents[i] + ': ' + describeEventData(e.id, bytes.subarray(e.dataStart, e.dataEnd)), after: null });
+        continue;
+      }
+      if (legacyStrip && LEGACY_STRIP[e.id]) {
+        removed[e.id] = true;
+        changes.push({ event_index: i, event_id: e.id, action: 'removed', before: describeEventData(e.id, bytes.subarray(e.dataStart, e.dataEnd)), after: null });
+        continue;
+      }
+      if (isPre24 && e.id === 169) {
+        removed[169] = true;
+        changes.push({ event_index: i, event_id: e.id, action: 'removed', before: describeEventData(e.id, bytes.subarray(e.dataStart, e.dataEnd)), after: null });
+        continue;
+      }
       if (profile && profile.known_event_ids && !profile.known_event_ids[e.id] && !PROTECTED[e.id]) {
-        removed[e.id] = true; continue;
+        removed[e.id] = true;
+        changes.push({ event_index: i, event_id: e.id, action: 'removed', before: describeEventData(e.id, bytes.subarray(e.dataStart, e.dataEnd)), after: null });
+        continue;
       }
       if (e.id === 199) {
         foundVersion = true;
+        var beforeVersion = describeEventData(e.id, bytes.subarray(e.dataStart, e.dataEnd));
+        var afterVersion = describeEventData(e.id, encodeText(target, versionIsUtf16));
+        if (beforeVersion !== afterVersion) changes.push({ event_index: i, event_id: e.id, action: 'changed', before: beforeVersion, after: afterVersion });
         body.push(199);
         var vd = encodeText(target, versionIsUtf16);
         var lens = []; varint(vd.length, lens);
         body = body.concat(lens, vd);
       } else if (e.id === 159 && targetVersion.length === 4) {
+        var beforeBuild = describeEventData(e.id, bytes.subarray(e.dataStart, e.dataEnd));
+        var buildData = [targetVersion[3] & 255, targetVersion[3] >>> 8 & 255, targetVersion[3] >>> 16 & 255, targetVersion[3] >>> 24 & 255];
+        var afterBuild = describeEventData(e.id, buildData);
+        if (beforeBuild !== afterBuild) changes.push({ event_index: i, event_id: e.id, action: 'changed', before: beforeBuild, after: afterBuild });
         body.push(159, targetVersion[3] & 255, targetVersion[3] >>> 8 & 255, targetVersion[3] >>> 16 & 255, targetVersion[3] >>> 24 & 255);
       } else if (e.id === 213) {
         var raw = Array.prototype.slice.call(bytes.subarray(e.start, e.end));
@@ -315,6 +558,13 @@
           if (wrapperKnown(stateData, wrapperIds)) { setU32(raw, valueAt, 10); wrappersFixed++; }
           else warnings.push('Fruity Wrapper v11/v12 contains unknown or malformed chunks; version was not relabelled.');
         }
+        if (raw.some(function (byte, index) { return byte !== bytes[e.start + index]; })) {
+          changes.push({
+            event_index: i, event_id: e.id, action: 'changed',
+            before: describeEventData(e.id, stateData),
+            after: describeEventData(e.id, raw.slice(valueAt))
+          });
+        }
         body = body.concat(raw);
       } else {
         body = body.concat(Array.prototype.slice.call(bytes.subarray(e.start, e.end)));
@@ -328,12 +578,15 @@
     var removedIds = Object.keys(removed).map(Number).sort(function (a, b) { return a - b; });
     return {
       output: new Uint8Array(out), fromVersion: from, toVersion: target, kind: kind,
-      plugins: plugins, removedIds: removedIds, wrappersFixed: wrappersFixed,
+      plugins: plugins, removedIds: removedIds, changes: changes, wrappersFixed: wrappersFixed,
       settingsFixed: settingsFixed, warnings: warnings, changed: true
     };
   }
 
-  var api = { parse: parse, convert: convert, versionParts: versionParts };
+  var api = {
+    parse: parse, convert: convert, learnProfile: learnProfile, versionParts: versionParts,
+    createReport: createReport, zip: zip
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FstDowngrade = api;
 }(typeof window !== 'undefined' ? window : this));
@@ -343,18 +596,156 @@
 (function () {
   'use strict';
   var input = document.getElementById('files');
-  var profileInput = document.getElementById('profile');
+  var profileInput = document.getElementById('profile-import');
+  var profileVersionInput = document.getElementById('profile-version');
+  var learnButton = document.getElementById('learn-profile');
+  var saveProfileButton = document.getElementById('save-profile');
+  var exportProfileButton = document.getElementById('export-profile');
+  var profileStatus = document.getElementById('profile-status');
+  var dropTitle = document.getElementById('drop-title');
+  var languageButton = document.getElementById('language-toggle');
+  var safeModeInput = document.getElementById('safe-mode');
   var targetInput = document.getElementById('target');
   var drop = document.getElementById('drop');
   var results = document.getElementById('results');
   var cards = document.getElementById('cards');
   var summary = document.getElementById('summary');
+  var progressArea = document.getElementById('progress-area');
+  var progressBar = document.getElementById('progress');
+  var progressText = document.getElementById('progress-text');
+  var searchInput = document.getElementById('filter-text');
+  var conversionFilter = document.getElementById('conversion-filter');
+  var pluginFilter = document.getElementById('plugin-filter');
+  var filterEmpty = document.getElementById('filter-empty');
   var allButton = document.getElementById('download-all');
   var outputs = [];
+  var safeModeRefreshers = [];
+  var cardNodes = [];
+  var processing = false;
   var profile = null;
+  var profileDocument = null;
+  var learningProfile = false;
+  var language = 'en';
+  var languageText = {
+    en: {
+      switchLabel: 'Switch to Polish', switchButton: 'Polski',
+      targetLabel: 'Target FL Studio version', profileVersionLabel: 'Installed FL version for profile (optional)',
+      learnButton: 'Learn profile from dropped presets folder', learnActive: 'Drop the FL Studio Presets folder to learn a profile',
+      saveProfile: 'Save profile on this device', exportProfile: 'Export profile', importProfile: 'Import CLI profile',
+      noProfile: 'No learned profile loaded.', dropTitle: 'Drop .fst files or a folder here',
+      dropPrivacy: 'Files stay in this browser. Original presets are never changed.',
+      choosePresets: 'Choose presets or a folder',
+      warning: 'Preset conversion is best-effort. Plugin availability and state compatibility cannot be guaranteed; test outputs in an empty FL project.',
+      localStatus: 'Processing runs only on this device.', downloadAll: 'Download all (.zip)',
+      footer: 'No files or profile data are sent anywhere. This tool is not affiliated with Image-Line.',
+      profileLoaded: 'Saved profile loaded from this device.', profileSaved: 'Profile saved on this device.',
+      profileSaveFailed: 'Could not save profile: ', imported: 'Imported CLI-compatible profile: ',
+      importFailed: 'Profile not loaded: ', readFailed: 'Could not read the profile file.',
+      learned: 'Learned ', learnedEnd: ' presets; profile is ready to save or export.',
+      learnFailed: 'Profile learning failed: ', learnNone: 'No readable presets to learn from.',
+      converted: ' converted · ', unchanged: ' unchanged · ', failed: ' failed',
+      processing: 'Processing ', presetOne: ' preset', presetMany: ' presets',
+      noPresets: 'No .fst files selected', convert: 'converted', keep: 'unchanged',
+      downloadPreset: 'Download converted preset', downloadOriginal: 'Download preset',
+      removed: 'Removed event IDs: ', failedBadge: 'failed',
+      eventChanges: 'Before / after events', noEventChanges: 'No event changes',
+      eventLabel: 'Event ', eventId: ' · ID ', removedEvent: 'removed',
+      arrow: ' → ',
+      safeModeLabel: 'Enable safe mode (off by default)',
+      safeModeHint: 'Choose plugin slots to remove. Only missing slots are preselected when a profile is loaded; may reset and unknown plugins stay.',
+      removeSlot: 'Remove mixer slot ',
+      removeUnavailable: 'This slot cannot be removed safely because its block boundaries are ambiguous.',
+      malformedSlot: 'The plugin state appears malformed. Select this slot explicitly to remove it.',
+      ambiguousSlot: 'The plugin block boundaries are ambiguous; this slot cannot be removed safely.',
+      applySelected: 'Apply selected slot removals',
+      applyHint: 'Selected slots are not removed until you press this button.',
+      exportReport: 'Export report (no paths or preset data)',
+      progressLabel: 'Processing progress',
+      searchLabel: 'Search presets or plugins',
+      conversionFilter: 'Conversion status', pluginFilter: 'Plugin status',
+      filterAll: 'All presets', filterConverted: 'Converted', filterUnchanged: 'Unchanged', filterFailed: 'Failed',
+      noFilterMatches: 'No presets match these filters.',
+      progressCount: 'Processed ', progressOf: ' of ', progressDone: 'Processing complete.',
+      status_ready: 'ready', status_may_reset: 'may reset', status_missing: 'missing', status_unknown: 'unknown',
+      ready: 'Plugin and observed settings format appear compatible, but loading is not guaranteed.',
+      may_reset: 'Settings may reset or fail to load in the target FL version.',
+      missing: 'Plugin was not observed in the learned target profile; it may be unavailable.',
+      unknown: 'No profile confirms plugin availability or settings compatibility.'
+    },
+    pl: {
+      switchLabel: 'Switch to English', switchButton: 'English',
+      targetLabel: 'Docelowa wersja FL Studio', profileVersionLabel: 'Wersja zainstalowanego FL (opcjonalnie)',
+      learnButton: 'Ucz profil z upuszczonego folderu presetów', learnActive: 'Upuść folder Presets FL Studio, aby utworzyć profil',
+      saveProfile: 'Zapisz profil na tym urządzeniu', exportProfile: 'Eksportuj profil', importProfile: 'Importuj profil CLI',
+      noProfile: 'Nie wczytano profilu.', dropTitle: 'Upuść pliki .fst lub folder tutaj',
+      dropPrivacy: 'Pliki pozostają w tej przeglądarce. Oryginały nie są zmieniane.',
+      choosePresets: 'Wybierz presety lub folder',
+      warning: 'Konwersja presetów jest eksperymentalna. Dostępność wtyczek i zgodność ustawień nie są gwarantowane; testuj w pustym projekcie FL.',
+      localStatus: 'Przetwarzanie odbywa się tylko na tym urządzeniu.', downloadAll: 'Pobierz wszystko (.zip)',
+      footer: 'Pliki ani profile nie są wysyłane. Narzędzie nie jest powiązane z Image-Line.',
+      profileLoaded: 'Wczytano zapisany profil z tego urządzenia.', profileSaved: 'Zapisano profil na tym urządzeniu.',
+      profileSaveFailed: 'Nie udało się zapisać profilu: ', imported: 'Zaimportowano profil zgodny z CLI: ',
+      importFailed: 'Nie wczytano profilu: ', readFailed: 'Nie udało się odczytać pliku profilu.',
+      learned: 'Nauczono na podstawie ', learnedEnd: ' presetów; profil można zapisać lub wyeksportować.',
+      learnFailed: 'Nie udało się utworzyć profilu: ', learnNone: 'Brak czytelnych presetów do nauki.',
+      converted: ' przekonwertowano · ', unchanged: ' bez zmian · ', failed: ' niepowodzeń',
+      processing: 'Przetwarzanie ', presetOne: ' presetu', presetMany: ' presetów',
+      noPresets: 'Nie wybrano plików .fst', convert: 'przekonwertowano', keep: 'bez zmian',
+      downloadPreset: 'Pobierz przekonwertowany preset', downloadOriginal: 'Pobierz preset',
+      removed: 'Usunięte identyfikatory zdarzeń: ', failedBadge: 'błąd',
+      eventChanges: 'Zdarzenia przed / po', noEventChanges: 'Brak zmian zdarzeń',
+      eventLabel: 'Zdarzenie ', eventId: ' · ID ', removedEvent: 'usunięto',
+      arrow: ' → ',
+      safeModeLabel: 'Włącz tryb bezpieczny (domyślnie wyłączony)',
+      safeModeHint: 'Wybierz sloty wtyczek do usunięcia. Po wczytaniu profilu wstępnie zaznaczone są tylko brakujące wtyczki; „może zresetować” i nieznane pozostają.',
+      removeSlot: 'Usuń slot miksera ',
+      removeUnavailable: 'Nie można bezpiecznie usunąć tego slotu, ponieważ granice bloku są niejednoznaczne.',
+      malformedSlot: 'Stan wtyczki może być uszkodzony. Zaznacz ten slot, aby go usunąć.',
+      ambiguousSlot: 'Granice bloku wtyczki są niejednoznaczne; nie można bezpiecznie usunąć tego slotu.',
+      applySelected: 'Zastosuj usuwanie wybranych slotów',
+      applyHint: 'Wybrane sloty nie zostaną usunięte, dopóki nie naciśniesz tego przycisku.',
+      exportReport: 'Eksportuj raport (bez ścieżek i danych presetu)',
+      progressLabel: 'Postęp przetwarzania',
+      searchLabel: 'Szukaj presetów lub wtyczek',
+      conversionFilter: 'Status konwersji', pluginFilter: 'Status wtyczki',
+      filterAll: 'Wszystkie presety', filterConverted: 'Przekonwertowano', filterUnchanged: 'Bez zmian', filterFailed: 'Błąd',
+      noFilterMatches: 'Żaden preset nie pasuje do filtrów.',
+      progressCount: 'Przetworzono ', progressOf: ' z ', progressDone: 'Przetwarzanie zakończone.',
+      status_ready: 'gotowe', status_may_reset: 'może zresetować', status_missing: 'brak', status_unknown: 'nieznany',
+      ready: 'Wtyczka i format ustawień zaobserwowano jako zgodne; wczytanie nie jest gwarantowane.',
+      may_reset: 'Ustawienia mogą zostać zresetowane lub nie wczytać się w docelowej wersji FL.',
+      missing: 'Wtyczki nie znaleziono w profilu docelowym; może być niedostępna.',
+      unknown: 'Brak profilu potwierdzającego dostępność wtyczki lub zgodność ustawień.'
+    }
+  };
+  try { if (localStorage.getItem('fst-downgrade-language') === 'pl') language = 'pl'; } catch (_) {}
+  function tr(key) { return languageText[language][key] || languageText.en[key] || key; }
+  function setLanguage(next) {
+    language = next;
+    document.documentElement.lang = language;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n]'), function (element) {
+      element.textContent = tr(element.getAttribute('data-i18n'));
+    });
+    languageButton.textContent = tr('switchButton');
+    languageButton.setAttribute('aria-label', tr('switchLabel'));
+    if (learningProfile) dropTitle.textContent = tr('learnActive');
+    try { localStorage.setItem('fst-downgrade-language', language); } catch (_) {}
+  }
+  languageButton.addEventListener('click', function () { setLanguage(language === 'en' ? 'pl' : 'en'); });
+  safeModeInput.addEventListener('change', function () {
+    safeModeRefreshers.forEach(function (refresh) { refresh(); });
+  });
+  searchInput.addEventListener('input', applyFilters);
+  conversionFilter.addEventListener('change', applyFilters);
+  pluginFilter.addEventListener('change', applyFilters);
+  setLanguage(language);
   var savedTarget = '';
   try { savedTarget = localStorage.getItem('fst-downgrade-target') || ''; } catch (_) {}
   if (savedTarget) targetInput.value = savedTarget;
+  try {
+    var savedProfile = localStorage.getItem('fst-downgrade-profile');
+    if (savedProfile) setProfile(JSON.parse(savedProfile), tr('profileLoaded'));
+  } catch (_) {}
 
   function readFile(file, callback) {
     var reader = new FileReader();
@@ -371,15 +762,40 @@
     for (i = 0; i < json.plugins.length; i++) plugins[json.plugins[i].internal] = json.plugins[i];
     return { known_event_ids: known, plugins: plugins, wrapper_chunk_ids: json.wrapper_chunk_ids || [] };
   }
+  function setProfile(json, message) {
+    profile = normalizeProfile(json);
+    profileDocument = json;
+    saveProfileButton.disabled = false;
+    exportProfileButton.disabled = false;
+    profileStatus.textContent = message;
+  }
+  learnButton.addEventListener('click', function () {
+    learningProfile = !learningProfile;
+    learnButton.setAttribute('aria-pressed', learningProfile ? 'true' : 'false');
+    dropTitle.textContent = learningProfile ? tr('learnActive') : tr('dropTitle');
+  });
+  saveProfileButton.addEventListener('click', function () {
+    if (!profileDocument) return;
+    try {
+      localStorage.setItem('fst-downgrade-profile', JSON.stringify(profileDocument));
+      profileStatus.textContent = tr('profileSaved');
+    } catch (error) {
+      profileStatus.textContent = tr('profileSaveFailed') + (error.message || String(error));
+    }
+  });
+  exportProfileButton.addEventListener('click', function () {
+    if (!profileDocument) return;
+    download('fl-profile.json', new Blob([JSON.stringify(profileDocument, null, 2)], { type: 'application/json' }), 'application/json');
+  });
   profileInput.addEventListener('change', function () {
     var file = profileInput.files && profileInput.files[0];
-    if (!file) { profile = null; return; }
+    if (!file) return;
     var reader = new FileReader();
     reader.onload = function () {
-      try { profile = normalizeProfile(JSON.parse(reader.result)); }
-      catch (error) { profile = null; window.alert('Profile not loaded: ' + error.message); }
+      try { setProfile(JSON.parse(reader.result), tr('imported') + file.name); }
+      catch (error) { profileStatus.textContent = tr('importFailed') + error.message; }
     };
-    reader.onerror = function () { profile = null; window.alert('Could not read the profile file.'); };
+    reader.onerror = function () { profileStatus.textContent = tr('readFailed'); };
     reader.readAsText(file);
   });
   targetInput.addEventListener('change', function () {
@@ -404,34 +820,149 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
   function baseName(name) { return name.replace(/^.*[\\/]/, ''); }
-  function showCard(file, result, error) {
+  function updateProgress(completed, total) {
+    progressBar.max = total || 1;
+    progressBar.value = completed;
+    progressText.textContent = completed >= total ? tr('progressDone') : tr('progressCount') + completed + tr('progressOf') + total;
+  }
+  function applyFilters() {
+    var query = searchInput.value.toLowerCase(), conversion = conversionFilter.value, pluginStatus = pluginFilter.value;
+    var visible = 0;
+    cardNodes.forEach(function (card) {
+      var matches = (!query || card.getAttribute('data-search').toLowerCase().indexOf(query) !== -1)
+        && (conversion === 'all' || card.getAttribute('data-conversion') === conversion)
+        && (pluginStatus === 'all' || (' ' + card.getAttribute('data-plugin-status') + ' ').indexOf(' ' + pluginStatus + ' ') !== -1);
+      card.hidden = !matches;
+      if (matches) visible++;
+    });
+    filterEmpty.hidden = !cardNodes.length || visible > 0;
+  }
+  function showCard(file, result, error, bytes) {
     var card = document.createElement('article');
     card.className = 'card';
+    cardNodes.push(card);
     text(card, 'h2', baseName(file.name));
     if (error) {
-      text(card, 'span', 'failed', 'badge failed');
+      card.setAttribute('data-conversion', 'failed');
+      card.setAttribute('data-plugin-status', '');
+      card.setAttribute('data-search', baseName(file.name));
+      text(card, 'span', tr('failedBadge'), 'badge failed');
       text(card, 'p', error.message || String(error));
       cards.appendChild(card);
+      applyFilters();
       return;
     }
-    text(card, 'span', result.changed ? 'converted' : 'unchanged', 'badge ' + (result.changed ? 'warn' : 'ok'));
-    text(card, 'span', 'FL ' + result.fromVersion + ' → ' + result.toVersion, 'badge');
-    if (result.removedIds.length) text(card, 'span', 'Removed event IDs: ' + result.removedIds.join(', '), 'badge warn');
+    card.setAttribute('data-plugin-status', result.plugins.map(function (plugin) { return plugin.status; }).join(' '));
+    card.setAttribute('data-search', baseName(file.name) + ' ' + result.plugins.map(function (plugin) { return plugin.name; }).join(' '));
+    var pluginArea = text(card, 'div', '', 'plugin-list');
     var i;
+    var slotInputs = [];
     for (i = 0; i < result.plugins.length; i++) {
       var plugin = result.plugins[i];
-      var row = text(card, 'div', '', 'plugin');
-      text(row, 'span', plugin.status + ' · ' + plugin.name, 'badge ' + plugin.status);
-      if (plugin.note) text(row, 'p', plugin.note);
+      var row = text(pluginArea, 'div', '', 'plugin');
+      text(row, 'span', tr('status_' + plugin.status) + ' · ' + plugin.name, 'badge ' + plugin.status);
+      if (plugin.note) text(row, 'p', tr(plugin.status));
+      if (plugin.slotIssue) text(row, 'p', tr(plugin.slotRemovable ? 'malformedSlot' : 'ambiguousSlot'), 'notice');
+      if (plugin.slot !== null && plugin.slot !== undefined) {
+        if (plugin.slotRemovable) {
+          var choice = text(pluginArea, 'label', '', 'slot-choice');
+          var slotInput = document.createElement('input');
+          slotInput.type = 'checkbox';
+          slotInput.checked = !!(profile && plugin.status === 'missing');
+          slotInput.disabled = !safeModeInput.checked;
+          slotInput.setAttribute('aria-label', tr('removeSlot') + plugin.slot + ' · ' + plugin.name);
+          choice.appendChild(slotInput);
+          text(choice, 'span', tr('removeSlot') + plugin.slot + ' · ' + plugin.name);
+          slotInputs.push({ input: slotInput, slot: plugin.slot });
+          slotInput.addEventListener('change', updateControlState);
+        } else {
+          text(pluginArea, 'p', tr('removeUnavailable'), 'notice');
+        }
+      }
     }
-    for (i = 0; i < result.warnings.length; i++) text(card, 'p', result.warnings[i], 'notice');
-    var stem = baseName(file.name).replace(/\.fst$/i, '');
-    var outName = result.changed ? stem + '_downgraded.fst' : baseName(file.name);
-    outputs.push({ name: outName, archiveName: file.fstArchivePath || file.webkitRelativePath || outName, data: result.output });
-    var actions = text(card, 'div', '', 'actions');
-    var button = text(actions, 'button', result.changed ? 'Download converted preset' : 'Download preset');
-    button.addEventListener('click', function () { download(outName, result.output); });
+    var outputRecord = { name: '', archiveName: '', data: result.output };
+    outputs.push(outputRecord);
+    var resultArea = text(card, 'div', '', 'conversion-result');
+    var applyButton = null;
+    var appliedSlots = [];
+    if (slotInputs.length) {
+      var safeActions = text(card, 'div', '', 'actions');
+      text(safeActions, 'p', tr('applyHint'), 'notice');
+      applyButton = text(safeActions, 'button', tr('applySelected'));
+      applyButton.disabled = true;
+      applyButton.addEventListener('click', applySelectedSlots);
+    }
+    function renderResult(current) {
+      resultArea.innerHTML = '';
+      card.setAttribute('data-conversion', current.changed ? 'converted' : 'unchanged');
+      text(resultArea, 'span', current.changed ? tr('convert') : tr('keep'), 'badge ' + (current.changed ? 'may_reset' : 'ready'));
+      text(resultArea, 'span', 'FL ' + current.fromVersion + ' → ' + current.toVersion, 'badge');
+      if (current.removedIds.length) text(resultArea, 'span', tr('removed') + current.removedIds.join(', '), 'badge may_reset');
+      var changesPanel = text(resultArea, 'details', '', 'event-diff');
+      text(changesPanel, 'summary', tr('eventChanges') + ' (' + current.changes.length + ')');
+      if (!current.changes.length) text(changesPanel, 'p', tr('noEventChanges'));
+      else {
+        var changeList = document.createElement('ul');
+        current.changes.forEach(function (change) {
+          var after = change.after === null ? tr('removedEvent') : change.after;
+          text(changeList, 'li', tr('eventLabel') + change.event_index + tr('eventId') + change.event_id + ': ' + change.before + tr('arrow') + after);
+        });
+        changesPanel.appendChild(changeList);
+      }
+      current.warnings.forEach(function (warning) { text(resultArea, 'p', warning, 'notice'); });
+      var stem = baseName(file.name).replace(/\.fst$/i, '');
+      outputRecord.name = current.changed ? stem + '_downgraded.fst' : baseName(file.name);
+      outputRecord.archiveName = file.fstArchivePath || file.webkitRelativePath || outputRecord.name;
+      outputRecord.data = current.output;
+      var actions = text(resultArea, 'div', '', 'actions');
+      var button = text(actions, 'button', current.changed ? tr('downloadPreset') : tr('downloadOriginal'));
+      button.addEventListener('click', function () { download(outputRecord.name, outputRecord.data); });
+      var reportButton = text(actions, 'button', tr('exportReport'), 'secondary');
+      reportButton.addEventListener('click', function () {
+        var report = FstDowngrade.createReport(bytes, current);
+        download('fst-downgrade-report.json', JSON.stringify(report, null, 2), 'application/json');
+      });
+      applyFilters();
+      if (!processing) updateSummaryFromCards();
+    }
+    function selectedSlots() {
+      var selected = [];
+      if (safeModeInput.checked) slotInputs.forEach(function (item) { if (item.input.checked) selected.push(item.slot); });
+      return selected;
+    }
+    function updateControlState() {
+      slotInputs.forEach(function (item) { item.input.disabled = !safeModeInput.checked; });
+      if (applyButton) {
+        var selectedKey = selectedSlots().sort().join(',');
+        var appliedKey = appliedSlots.slice().sort().join(',');
+        applyButton.disabled = !safeModeInput.checked || selectedKey === appliedKey;
+      }
+    }
+    function applySelectedSlots() {
+      if (!safeModeInput.checked) return;
+      var selected = selectedSlots();
+      try {
+        renderResult(FstDowngrade.convert(bytes, targetInput.value, profile, selected));
+        appliedSlots = selected;
+        updateControlState();
+      }
+      catch (conversionError) { text(resultArea, 'p', conversionError.message || String(conversionError), 'notice'); }
+    }
+    function refreshSafeMode() {
+      updateControlState();
+      if (!safeModeInput.checked) {
+        try {
+          renderResult(FstDowngrade.convert(bytes, targetInput.value, profile, []));
+          appliedSlots = [];
+          updateControlState();
+        }
+        catch (conversionError) { text(resultArea, 'p', conversionError.message || String(conversionError), 'notice'); }
+      }
+    }
+    renderResult(result);
+    safeModeRefreshers.push(refreshSafeMode);
     cards.appendChild(card);
+    applyFilters();
   }
   function processFiles(fileList) {
     var files = [], i, file;
@@ -439,27 +970,84 @@
       file = fileList[i];
       if (/\.fst$/i.test(file.name)) files.push(file);
     }
-    cards.innerHTML = ''; outputs = []; results.hidden = false;
-    if (!files.length) { summary.textContent = 'No .fst files selected'; allButton.disabled = true; return; }
-    summary.textContent = 'Processing ' + files.length + (files.length === 1 ? ' preset' : ' presets');
-    var pending = files.length, failed = 0, converted = 0;
+    cards.innerHTML = ''; outputs = []; safeModeRefreshers = []; cardNodes = []; results.hidden = false;
+    filterEmpty.hidden = true;
+    if (!files.length) {
+      summary.textContent = tr('noPresets'); allButton.disabled = true; progressArea.hidden = true; processing = false;
+      return;
+    }
+    progressArea.hidden = false;
+    progressBar.max = files.length;
+    progressBar.value = 0;
+    updateProgress(0, files.length);
+    processing = true;
+    if (learningProfile) {
+      summary.textContent = tr('processing') + files.length + (files.length === 1 ? tr('presetOne') : tr('presetMany'));
+      var learnedBytes = [], leftToLearn = files.length, learnFailed = 0;
+      files.forEach(function (current) {
+        readFile(current, function (readError, bytes) {
+          if (readError) {
+            learnFailed++;
+            showCard(current, null, readError);
+          } else {
+            try { learnedBytes.push(bytes); }
+            catch (error) { learnFailed++; showCard(current, null, error); }
+          }
+          leftToLearn--;
+          updateProgress(files.length - leftToLearn, files.length);
+          if (!leftToLearn) {
+            try {
+              if (!learnedBytes.length) throw new Error(tr('learnNone'));
+              profileDocument = FstDowngrade.learnProfile(learnedBytes, profileVersionInput.value.trim() || null);
+              profile = normalizeProfile(profileDocument);
+              saveProfileButton.disabled = false;
+              exportProfileButton.disabled = false;
+              profileStatus.textContent = tr('learned') + profileDocument.preset_count + tr('learnedEnd');
+              summary.textContent = tr('learned') + profileDocument.preset_count + tr('presetMany') + (learnFailed ? ' · ' + learnFailed + tr('failed') : '');
+            } catch (error) {
+              profileStatus.textContent = tr('learnFailed') + (error.message || String(error));
+              summary.textContent = tr('learnFailed');
+            }
+            allButton.disabled = true;
+            processing = false;
+            learningProfile = false;
+            learnButton.setAttribute('aria-pressed', 'false');
+            dropTitle.textContent = tr('dropTitle');
+          }
+        });
+      });
+      return;
+    }
+    summary.textContent = tr('processing') + files.length + (files.length === 1 ? tr('presetOne') : tr('presetMany'));
+    var pending = files.length;
     for (i = 0; i < files.length; i++) (function (current) {
       readFile(current, function (readError, bytes) {
-        if (readError) { failed++; showCard(current, null, readError); }
+        if (readError) { showCard(current, null, readError); }
         else {
           try {
-            var result = FstDowngrade.convert(bytes, targetInput.value, profile);
-            if (result.changed) converted++;
-            showCard(current, result, null);
-          } catch (error) { failed++; showCard(current, null, error); }
+            var result = FstDowngrade.convert(bytes, targetInput.value, profile, []);
+            showCard(current, result, null, bytes);
+          } catch (error) { showCard(current, null, error); }
         }
         pending--;
+        updateProgress(files.length - pending, files.length);
         if (!pending) {
-          summary.textContent = converted + ' converted · ' + (files.length - converted - failed) + ' unchanged · ' + failed + ' failed';
+          processing = false;
+          updateSummaryFromCards();
           allButton.disabled = outputs.length === 0;
         }
       });
     }(files[i]));
+  }
+  function updateSummaryFromCards() {
+    var converted = 0, unchanged = 0, failed = 0;
+    cardNodes.forEach(function (card) {
+      var status = card.getAttribute('data-conversion');
+      if (status === 'converted') converted++;
+      else if (status === 'unchanged') unchanged++;
+      else if (status === 'failed') failed++;
+    });
+    summary.textContent = converted + tr('converted') + unchanged + tr('unchanged') + failed + tr('failed');
   }
   input.addEventListener('change', function () { processFiles(input.files || []); });
   function collectEntry(entry, done, files) {
@@ -520,43 +1108,8 @@
   drop.addEventListener('keydown', function (event) {
     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); input.click(); }
   });
-  function crc32(bytes) {
-    var crc = -1, i, j;
-    for (i = 0; i < bytes.length; i++) {
-      crc ^= bytes[i];
-      for (j = 0; j < 8; j++) crc = (crc >>> 1) ^ (-(crc & 1) & 0xedb88320);
-    }
-    return (crc ^ -1) >>> 0;
-  }
-  function zip(files) {
-    var local = [], central = [], offset = 0, i;
-    function u16(a, n) { a.push(n & 255, n >>> 8 & 255); }
-    function u32(a, n) { a.push(n & 255, n >>> 8 & 255, n >>> 16 & 255, n >>> 24 & 255); }
-    function utf8(s) {
-      if (window.TextEncoder) return Array.prototype.slice.call(new TextEncoder().encode(s));
-      var encoded = unescape(encodeURIComponent(s)), out = [], i;
-      for (i = 0; i < encoded.length; i++) out.push(encoded.charCodeAt(i));
-      return out;
-    }
-    for (i = 0; i < files.length; i++) {
-      var name = utf8(files[i].name), data = Array.prototype.slice.call(files[i].data), crc = crc32(data);
-      var lh = [80,75,3,4]; u16(lh, 20); u16(lh, 0x0800); u16(lh, 0); u16(lh, 0); u16(lh, 0);
-      u32(lh, crc); u32(lh, data.length); u32(lh, data.length); u16(lh, name.length); u16(lh, 0);
-      local.push(new Uint8Array(lh.concat(name, data)));
-      var ch = [80,75,1,2]; u16(ch, 20); u16(ch, 20); u16(ch, 0x0800); u16(ch, 0); u16(ch, 0); u16(ch, 0);
-      u32(ch, crc); u32(ch, data.length); u32(ch, data.length); u16(ch, name.length); u16(ch, 0); u16(ch, 0);
-      u16(ch, 0); u16(ch, 0); u32(ch, 0); u32(ch, offset);
-      central.push(new Uint8Array(ch.concat(name)));
-      offset += lh.length + name.length + data.length;
-    }
-    var directorySize = 0;
-    for (i = 0; i < central.length; i++) directorySize += central[i].length;
-    var end = [80,75,5,6]; u16(end, 0); u16(end, 0); u16(end, files.length); u16(end, files.length);
-    u32(end, directorySize); u32(end, offset); u16(end, 0);
-    return new Blob(local.concat(central, [new Uint8Array(end)]), { type: 'application/zip' });
-  }
   allButton.addEventListener('click', function () {
-    if (outputs.length) download('fst-downgrade.zip', zip(outputs), 'application/zip');
+    if (outputs.length) download('fst-downgrade.zip', FstDowngrade.zip(outputs), 'application/zip');
   });
 }());
 

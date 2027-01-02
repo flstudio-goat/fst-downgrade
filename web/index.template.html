@@ -18,8 +18,12 @@
     .panel { padding:22px; margin:18px 0; }
     .settings { display:flex; flex-wrap:wrap; gap:16px; align-items:end; }
     label { display:block; color:var(--muted); font-size:13px; font-weight:600; }
-    input[type=text] { display:block; margin-top:6px; width:220px; padding:11px 12px; color:var(--text); background:#0b1018; border:1px solid var(--line); border-radius:9px; font:inherit; }
+    input[type=text],input[type=search],select { display:block; margin-top:6px; min-width:190px; padding:11px 12px; color:var(--text); background:#0b1018; border:1px solid var(--line); border-radius:9px; font:inherit; }
     input[type=file] { display:block; max-width:100%; margin-top:8px; color:var(--muted); }
+    .safe-mode-toggle { margin-top:14px; display:flex; align-items:center; gap:9px; color:var(--text); }
+    .safe-mode-toggle input { width:18px; height:18px; }
+    .slot-choice { display:flex; align-items:flex-start; gap:8px; margin-top:6px; color:var(--text); font-weight:500; }
+    .slot-choice input { margin-top:4px; }
     button,.button { display:inline-block; padding:10px 15px; border:1px solid #416aaa; border-radius:9px; color:#071321; background:var(--blue); font:700 14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; text-decoration:none; cursor:pointer; }
     button.secondary { color:var(--text); background:#1b2534; border-color:var(--line); }
     button:disabled { opacity:.45; cursor:not-allowed; }
@@ -27,51 +31,100 @@
     #drop.over { border-color:var(--blue); background:#14223a; }
     #drop strong { display:block; margin-bottom:4px; font-size:18px; }
     .row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; }
+    .filters { display:flex; flex-wrap:wrap; align-items:end; gap:12px; margin-top:18px; }
+    #progress-area { margin-top:14px; }
+    progress { display:block; width:100%; height:12px; margin:7px 0; accent-color:var(--blue); }
+    #progress-text { color:var(--muted); font-size:13px; }
     #cards { display:grid; gap:12px; margin-top:16px; }
     .card { padding:16px 18px; min-width:0; }
     .card h2 { overflow-wrap:anywhere; margin:0; font-size:16px; }
     .badge { display:inline-block; padding:2px 8px; margin:8px 5px 0 0; border-radius:999px; background:#1c2938; color:var(--muted); font-size:12px; }
-    .badge.ok { color:var(--green); }.badge.warn { color:var(--amber); }.badge.missing,.badge.failed { color:var(--red); }
+    .badge.ready { color:var(--green); }.badge.may_reset { color:var(--amber); }.badge.missing,.badge.failed { color:var(--red); }.badge.unknown { color:var(--muted); }
     .plugin { margin-top:10px; padding-top:9px; border-top:1px solid var(--line); font-size:13px; }
     .plugin span { font-weight:700; }
     .plugin p { font-size:13px; margin:2px 0 0; }
+    .event-diff { margin-top:12px; border-top:1px solid var(--line); padding-top:9px; color:var(--muted); font-size:13px; }
+    .event-diff summary { color:var(--blue); cursor:pointer; font-weight:700; }
+    .event-diff ul { padding-left:22px; overflow-wrap:anywhere; }
     .actions { margin-top:12px; display:flex; flex-wrap:wrap; gap:8px; }
     .foot { font-size:13px; margin-top:24px; }
     .notice { border-left:3px solid var(--amber); padding-left:12px; color:var(--muted); }
     [hidden] { display:none !important; }
-    @media(max-width:560px) { main{padding-top:30px}.panel{padding:16px}h1{font-size:36px}.settings label{width:100%}input[type=text]{width:100%} }
+    :focus { outline:3px solid var(--blue); outline-offset:3px; }
+    #drop:focus { box-shadow:0 0 0 3px rgba(121,170,255,.25); }
+    @media(max-width:560px) { main{padding-top:30px}.panel{padding:16px}h1{font-size:36px}.settings label,.filters label{width:100%}input[type=text],input[type=search],select{width:100%} }
   </style>
 </head>
 <body>
 <main>
   <header>
+    <button id="language-toggle" class="secondary" type="button" aria-label="Switch to Polish">Polski</button>
     <div class="eyebrow">Local only · no upload</div>
     <h1>FST Downgrade</h1>
     <p>Prepare FL Studio presets for an older target and see what is known, uncertain, or missing.</p>
   </header>
   <section class="panel">
     <div class="settings">
-      <label>Target FL Studio version
+      <label><span data-i18n="targetLabel">Target FL Studio version</span>
         <input id="target" type="text" value="20.8.3.1574" autocomplete="off" spellcheck="false">
       </label>
-      <label>Optional learned profile (.json)
-        <input id="profile" type="file" accept=".json,application/json">
+      <label><span data-i18n="profileVersionLabel">Installed FL version for profile (optional)</span>
+        <input id="profile-version" type="text" placeholder="e.g. 20.8.3.1574" autocomplete="off" spellcheck="false">
       </label>
     </div>
-    <div id="drop" role="button" tabindex="0" aria-label="Drop or select FL Studio preset files">
-      <strong>Drop .fst files or a folder here</strong>
-      <span>Files stay in this browser. Original presets are never changed.</span>
-      <label style="margin-top:14px">Choose presets or a folder
+    <div class="actions">
+      <button id="learn-profile" class="secondary" type="button" data-i18n="learnButton">Learn profile from dropped presets folder</button>
+      <button id="save-profile" class="secondary" type="button" disabled data-i18n="saveProfile">Save profile on this device</button>
+      <button id="export-profile" class="secondary" type="button" disabled data-i18n="exportProfile">Export profile</button>
+      <label class="button secondary"><span data-i18n="importProfile">Import CLI profile</span>
+        <input id="profile-import" type="file" accept=".json,application/json">
+      </label>
+      <span id="profile-status" role="status" aria-live="polite" data-i18n="noProfile">No learned profile loaded.</span>
+    </div>
+    <label class="safe-mode-toggle"><input id="safe-mode" type="checkbox">
+      <span data-i18n="safeModeLabel">Enable safe mode (off by default)</span>
+    </label>
+    <p data-i18n="safeModeHint">Choose plugin slots to remove. Only missing slots are preselected when a profile is loaded; may reset and unknown plugins stay.</p>
+    <div id="drop" role="button" tabindex="0" aria-keyshortcuts="Enter Space" aria-label="Drop or select FL Studio preset files">
+      <strong id="drop-title" data-i18n="dropTitle">Drop .fst files or a folder here</strong>
+      <span data-i18n="dropPrivacy">Files stay in this browser. Original presets are never changed.</span>
+      <label style="margin-top:14px"><span data-i18n="choosePresets">Choose presets or a folder</span>
         <input id="files" type="file" multiple accept=".fst" webkitdirectory>
       </label>
     </div>
-    <p class="notice">Preset conversion is best-effort. Plugin availability and state compatibility cannot be guaranteed; test outputs in an empty FL project.</p>
+    <p class="notice" data-i18n="warning">Preset conversion is best-effort. Plugin availability and state compatibility cannot be guaranteed; test outputs in an empty FL project.</p>
   </section>
   <section id="results" class="panel" hidden>
-    <div class="row"><div><strong id="summary">0 presets</strong><p id="local-status">Processing runs only on this device.</p></div><button id="download-all" disabled>Download all (.zip)</button></div>
+    <div class="row"><div><strong id="summary" aria-live="polite">0 presets</strong><p id="local-status" data-i18n="localStatus">Processing runs only on this device.</p></div><button id="download-all" disabled data-i18n="downloadAll">Download all (.zip)</button></div>
+    <div id="progress-area" hidden>
+      <label for="progress" data-i18n="progressLabel">Processing progress</label>
+      <progress id="progress" value="0" max="1"></progress>
+      <span id="progress-text" aria-live="polite"></span>
+    </div>
+    <div class="filters">
+      <label><span data-i18n="searchLabel">Search presets or plugins</span><input id="filter-text" type="search" autocomplete="off"></label>
+      <label><span data-i18n="conversionFilter">Conversion status</span>
+        <select id="conversion-filter">
+          <option value="all" data-i18n="filterAll">All presets</option>
+          <option value="converted" data-i18n="filterConverted">Converted</option>
+          <option value="unchanged" data-i18n="filterUnchanged">Unchanged</option>
+          <option value="failed" data-i18n="filterFailed">Failed</option>
+        </select>
+      </label>
+      <label><span data-i18n="pluginFilter">Plugin status</span>
+        <select id="plugin-filter">
+          <option value="all" data-i18n="filterAll">All presets</option>
+          <option value="ready" data-i18n="status_ready">ready</option>
+          <option value="may_reset" data-i18n="status_may_reset">may reset</option>
+          <option value="missing" data-i18n="status_missing">missing</option>
+          <option value="unknown" data-i18n="status_unknown">unknown</option>
+        </select>
+      </label>
+    </div>
     <div id="cards"></div>
+    <p id="filter-empty" hidden data-i18n="noFilterMatches">No presets match these filters.</p>
   </section>
-  <p class="foot">No files or profile data are sent anywhere. This tool is not affiliated with Image-Line.</p>
+  <p class="foot" data-i18n="footer">No files or profile data are sent anywhere. This tool is not affiliated with Image-Line.</p>
 </main>
 <!-- CORE_SCRIPT -->
 <!-- UI_SCRIPT -->

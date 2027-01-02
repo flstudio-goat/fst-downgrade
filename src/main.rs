@@ -5,7 +5,10 @@ use std::{
     process,
 };
 
-use fst_downgrade::{convert, parse, version_parts, Profile, ProfileBuilder, Result};
+use fst_downgrade::{
+    convert_with_slots, installed_plugin_match, parse, platform_plugin_paths, scan_plugin_paths,
+    version_parts, Profile, ProfileBuilder, Result,
+};
 
 const HELP: &str = "Usage: fst-downgrade <file or folder>... [options]
 
@@ -21,6 +24,8 @@ Options:
   --profile-out <file>    Profile output (default: fl-profile.json)
   --inspect               List event IDs for the given preset(s); do not convert
   --dry-run               Show planned conversions without writing output
+  --check-plugins         List VST, VST3, and AU plugins found in standard locations
+  --drop-slot <number>    Explicitly remove this mixer plugin slot (repeatable)
   -o, --out <folder>      Output folder (default: ./downgraded)
   -h, --help              Show this help
 
@@ -38,6 +43,8 @@ struct Args {
     output: PathBuf,
     inspect: bool,
     dry_run: bool,
+    check_plugins: bool,
+    drop_slots: Vec<u32>,
     help: bool,
 }
 
@@ -63,6 +70,16 @@ fn parse_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Args
             Some("-o" | "--out") => parsed.output = PathBuf::from(next_os(&mut args, "--out")?),
             Some("--inspect") => parsed.inspect = true,
             Some("--dry-run") => parsed.dry_run = true,
+            Some("--check-plugins") => parsed.check_plugins = true,
+            Some("--drop-slot") => {
+                let value = next_text(&mut args, "--drop-slot")?;
+                let slot = value
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|slot| *slot > 0)
+                    .ok_or("--drop-slot requires a positive slot number.")?;
+                parsed.drop_slots.push(slot);
+            }
             Some(option) if option.starts_with('-') => {
                 return Err(format!("Unknown option {option}. Run --help."))
             }
@@ -72,7 +89,7 @@ fn parse_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Args
     if parsed.learn.is_some() && !parsed.inputs.is_empty() {
         return Err("--learn takes an FL installation folder or .app, not preset inputs.".into());
     }
-    if parsed.learn.is_none() && parsed.inputs.is_empty() && !parsed.help {
+    if parsed.learn.is_none() && parsed.inputs.is_empty() && !parsed.help && !parsed.check_plugins {
         return Err(
             "Supply one or more preset files/folders, or use --learn <FL folder or .app>.".into(),
         );
@@ -218,6 +235,26 @@ fn print_inspect(bytes: &[u8]) -> Result<()> {
 }
 
 fn run_conversion(args: Args) -> Result<()> {
+    let installed = match scan_plugin_paths(&platform_plugin_paths()) {
+        Ok(installed) => installed,
+        Err(error) => {
+            eprintln!("Warning: installed plugin scan was incomplete: {error}");
+            Vec::new()
+        }
+    };
+    if args.check_plugins {
+        if installed.is_empty() {
+            println!("No VST, VST3, or AU plugins were found in standard locations.");
+        } else {
+            println!("Installed third-party plugins found in standard locations:");
+            for plugin in &installed {
+                println!("  {} ({})", plugin.name, plugin.format);
+            }
+        }
+        if args.inputs.is_empty() {
+            return Ok(());
+        }
+    }
     let target = args.target.as_deref().unwrap_or("20.8.3.1574");
     let profile = load_profile(args.profile.as_deref())?;
     let mut files = Vec::new();
@@ -249,10 +286,29 @@ fn run_conversion(args: Args) -> Result<()> {
                 inspected += 1;
                 return Ok(());
             }
-            let conversion = convert(&bytes, target, profile.as_ref())?;
+            let conversion =
+                convert_with_slots(&bytes, target, profile.as_ref(), &args.drop_slots)?;
             for plugin in &conversion.plugins {
-                if plugin.status != "ok" {
-                    eprintln!("  {}: {} — {}", plugin.status, plugin.name, plugin.note);
+                if plugin.internal == "Fruity Wrapper" {
+                    if let Some(installed) = installed_plugin_match(&plugin.name, &installed) {
+                        eprintln!(
+                            "  installed: {} ({}) was found; this does not verify its settings format.",
+                            installed.name, installed.format
+                        );
+                    } else {
+                        eprintln!(
+                            "  missing: {} — no matching VST/VST3/AU was found in standard plugin locations.",
+                            plugin.name
+                        );
+                    }
+                }
+                if plugin.status != "ready" {
+                    eprintln!(
+                        "  {}: {} — {}",
+                        plugin.status.replace('_', " "),
+                        plugin.name,
+                        plugin.note
+                    );
                 }
             }
             for warning in &conversion.warnings {
@@ -368,8 +424,20 @@ mod tests {
                 .len(),
             1
         );
+        assert_eq!(
+            parse_args(["preset.fst", "--drop-slot", "2", "--drop-slot", "4"].map(Into::into))
+                .unwrap()
+                .drop_slots,
+            vec![2, 4]
+        );
+        assert!(parse_args(["preset.fst", "--drop-slot", "0"].map(Into::into)).is_err());
         assert!(parse_args(["--learn"].map(Into::into)).is_err());
         assert!(parse_args(["--unknown"].map(Into::into)).is_err());
+        assert!(
+            parse_args(["--check-plugins"].map(Into::into))
+                .unwrap()
+                .check_plugins
+        );
         assert!(
             parse_args(["preset.fst", "--profile-out", "profile.json"].map(Into::into)).is_err()
         );
