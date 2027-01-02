@@ -118,22 +118,39 @@
     return data.length + ' bytes [' + hex.join(' ') + (data.length > 12 ? ' …' : '') + ']';
   }
   function knownPluginEvents(preset, bytes, profile) {
-    var plugins = [], current = null, i, event, internal, plugin;
+    var plugins = [], current = null, blockStart = null, stateCount = 0, blockAmbiguous = false;
+    var stateMalformed = false, i, event, internal, plugin;
     for (i = 0; i < preset.events.length; i++) {
       event = preset.events[i];
       if (event.id === 201) {
+        if (current !== null) {
+        current.slotIssue = 'another plugin began before this block ended';
+          blockAmbiguous = true;
+        }
         internal = readString(bytes, event);
-        plugin = { internal: internal, name: internal, slot: null, settingsVersion: null, status: 'unknown', note: '' };
+        plugin = { internal: internal, name: internal, slot: null, slotRange: null, slotRemovable: false,
+          slotIssue: null, settingsVersion: null, status: 'unknown', note: '' };
         if (profile && profile.plugins && profile.plugins[internal]) plugin.name = profile.plugins[internal].name || internal;
         plugins.push(plugin); current = plugin;
+        blockStart = i; stateCount = 0; stateMalformed = false;
       } else if (event.id === 203 && current) {
         current.name = readString(bytes, event) || current.name;
       } else if (event.id === 213 && current) {
+        stateCount++;
         if (event.dataEnd - event.dataStart >= 4) current.settingsVersion = u32(bytes, event.dataStart);
+        else stateMalformed = true;
       } else if (event.id === 98 && preset.format === 64 && current) {
-        current.slot = event.value + 1; current = null;
+        current.slot = event.value + 1;
+        if (blockAmbiguous) current.slotIssue = 'another plugin began before this block ended';
+        else {
+          current.slotRange = { start: blockStart, end: i };
+          current.slotRemovable = true;
+          if (stateCount !== 1 || stateMalformed) current.slotIssue = 'expected exactly one readable plugin state event';
+        }
+        current = null; blockStart = null; stateCount = 0; stateMalformed = false; blockAmbiguous = false;
       }
     }
+    if (current) current.slotIssue = 'plugin block has no matching slot marker';
     for (i = 0; i < plugins.length; i++) {
       plugin = plugins[i];
       if (!profile) {
@@ -153,6 +170,7 @@
           plugin.note = 'This plugin and settings format were observed in the learned target presets; loading is not guaranteed.';
         }
       }
+      if (plugin.slotIssue) plugin.note += (plugin.note ? ' ' : '') + 'Safe removal unavailable: ' + plugin.slotIssue + '.';
     }
     return plugins;
   }
@@ -259,13 +277,34 @@
     for (i = 0; i < chunks.length; i++) { output.set(chunks[i], at); at += chunks[i].length; }
     return output;
   }
-  function convert(input, target, profile) {
+  function convert(input, target, profile, dropSlots) {
     target = target || '20.8.3.1574';
     var targetVersion = versionParts(target), preset = parse(input), bytes = input;
     var versionEvent = null, i, e, from = 'unknown';
     for (i = 0; i < preset.events.length; i++) if (preset.events[i].id === 199) { versionEvent = preset.events[i]; from = readString(bytes, versionEvent); break; }
     if (!versionEvent) throw new Error('This preset has no FL Studio version event (ID 199).');
     var plugins = knownPluginEvents(preset, bytes, profile);
+    var dropEvents = {}, warnings = [], requestedSlots = dropSlots || [], selected = {};
+    for (i = 0; i < requestedSlots.length; i++) selected[Number(requestedSlots[i])] = true;
+    Object.keys(selected).forEach(function (slotKey) {
+      var slot = Number(slotKey), found = false;
+      for (var pluginIndex = 0; pluginIndex < plugins.length; pluginIndex++) {
+        var candidate = plugins[pluginIndex];
+        if (candidate.slot !== slot) continue;
+        found = true;
+        if (!candidate.slotRemovable || !candidate.slotRange) {
+          warnings.push('Slot ' + slot + ' was not removed because its plugin block boundaries are ambiguous.');
+        } else {
+          if (candidate.slotIssue) warnings.push('Slot ' + slot + ' state appears malformed (' + candidate.slotIssue + '); removing it because this slot was explicitly selected.');
+          for (var eventIndex = candidate.slotRange.start; eventIndex < candidate.slotRange.end; eventIndex++) {
+            var eventId = preset.events[eventIndex].id;
+            if (eventId !== 159 && eventId !== 199) dropEvents[eventIndex] = slot;
+          }
+        }
+        break;
+      }
+      if (!found) warnings.push('Slot ' + slot + ' was not removed because it could not be identified in this preset.');
+    });
     var pluginForState = {}, current = -1;
     for (i = 0; i < preset.events.length; i++) {
       e = preset.events[i];
@@ -288,11 +327,11 @@
     var sourceMajor = Number((from.split('.')[0] || 0));
     var legacyStrip = sourceMajor > targetVersion[0], hasLegacy = false;
     for (i = 0; i < preset.events.length; i++) if (legacyStrip && LEGACY_STRIP[preset.events[i].id]) hasLegacy = true;
-    var needsChange = newer || isPre24 && (has169 || hasEq8) || unknown || hasLegacy;
+    var needsChange = newer || isPre24 && (has169 || hasEq8) || unknown || hasLegacy || Object.keys(dropEvents).length > 0;
     var kind = preset.format === 48 || preset.format === 32 ? 'plugin' : preset.format === 64 ? 'mixer' : 'preset';
     if (!needsChange) return {
       output: input.slice(), fromVersion: from, toVersion: from, kind: kind, plugins: plugins,
-      removedIds: [], changes: [], wrappersFixed: 0, settingsFixed: 0, warnings: [], changed: false
+      removedIds: [], changes: [], wrappersFixed: 0, settingsFixed: 0, warnings: warnings, changed: false
     };
 
     var wrapperIds = {};
@@ -301,7 +340,7 @@
       wrapperIds = {};
       for (i = 0; i < profile.wrapper_chunk_ids.length; i++) wrapperIds[profile.wrapper_chunk_ids[i]] = true;
     }
-    var body = [], removed = {}, changes = [], warnings = [], wrappersFixed = 0, settingsFixed = 0, foundVersion = false;
+    var body = [], removed = {}, changes = [], wrappersFixed = 0, settingsFixed = 0, foundVersion = false;
     if (targetVersion[0] < 12) warnings.push('Targets older than FL 12 may not read UTF-16 text from newer presets.');
     if (targetVersion.length === 3) {
       for (i = 0; i < preset.events.length; i++) if (preset.events[i].id === 159) {
@@ -313,6 +352,12 @@
     var versionIsUtf16 = versionData.length >= 2 && versionData.length % 2 === 0 && versionData[1] === 0;
     for (i = 0; i < preset.events.length; i++) {
       e = preset.events[i];
+      if (dropEvents[i] !== undefined) {
+        removed[e.id] = true;
+        changes.push({ event_index: i, event_id: e.id, action: 'removed',
+          before: 'slot ' + dropEvents[i] + ': ' + describeEventData(e.id, bytes.subarray(e.dataStart, e.dataEnd)), after: null });
+        continue;
+      }
       if (legacyStrip && LEGACY_STRIP[e.id]) {
         removed[e.id] = true;
         changes.push({ event_index: i, event_id: e.id, action: 'removed', before: describeEventData(e.id, bytes.subarray(e.dataStart, e.dataEnd)), after: null });

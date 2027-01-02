@@ -28,11 +28,14 @@ Options:
   --inspect               List event IDs for the given preset(s); do not convert
   --dry-run               Show planned conversions without writing output
   --check-plugins         List VST, VST3, and AU plugins found in standard locations
+  --drop-slot <number>    Explicitly remove a mixer plugin slot (repeatable)
   -o, --out <folder>      Output folder (default: ./downgraded)
   -h, --help              Show help
 ```
 
 Folders are searched recursively. Dropping preset files or folders onto the executable passes them as command-line inputs on supported desktops. Converted files go into the output folder with their folder structure preserved; unchanged files are copied there too. The tool never overwrites source presets or existing output files.
+
+Mixer plugin slots can be removed only by explicitly selecting them in the web app's safe mode or passing `--drop-slot <number>` on the CLI. The web app leaves safe mode off by default; with a loaded profile, only slots marked missing are initially selected. Uncertain and unknown slots are retained unless selected. Removal requires an unambiguous parsed block, preserves the slot's event 98 marker and global events 159/199, and reports malformed state before allowing its selected removal.
 
 Example:
 
@@ -56,7 +59,7 @@ On macOS and Windows, `--check-plugins` scans common system and user plugin fold
 
 ## Offline web app
 
-Open [`index.html`](index.html) directly in a browser. It is a single-file app: there are no external scripts, fonts, services, or uploads. Switch the interface between English and Polish, drag in `.fst` files or a folder, select an optional learned profile, inspect each preset's before/after event changes, and download converted presets individually or together as a ZIP. The target FL version, interface language, and saved profile are remembered in that browser's local storage.
+Open [`index.html`](index.html) directly in a browser. It is a single-file app: there are no external scripts, fonts, services, or uploads. Switch the interface between English and Polish, drag in `.fst` files or a folder, select an optional learned profile, inspect each preset's before/after event changes, and download converted presets individually or together as a ZIP. Its optional safe mode is off by default and lets you choose mixer slots to remove; only missing slots are preselected when a profile is loaded. The target FL version, interface language, and saved profile are remembered in that browser's local storage.
 
 The page uses browser APIs available in macOS 10.13-era browsers. Folder selection and folder drag-and-drop depend on browser support; individual `.fst` selection remains available. No browser compatibility matrix has been verified on physical macOS 10.13 systems.
 
@@ -69,7 +72,7 @@ The page uses browser APIs available in macOS 10.13-era browsers. Folder selecti
 - The output FL version is relabelled to the requested target; the build event is updated when the target includes a build number. For targets below FL 24, event 169 is removed and Fruity Parametric EQ 2 settings v8 are relabelled v7 only when the state matches the known 354-byte layout.
 - When downgrading across FL major versions, the tool retains the existing legacy cleanup for events 28, 37, 41, and 42.
 - Fruity Wrapper settings v11/v12 are relabelled v10 only when every chunk is known to the loaded profile (or the built-in conservative chunk set) and the chunk stream is well-formed. Unknown or malformed chunks are retained with a warning.
-- Without a learned profile, the tool retains unknown events and reports plugin compatibility as unknown. With a profile, events not observed in the profile may be removed, except events 98, 159, 199, 201, 203, 212, and 213, which are always preserved.
+- Without a learned profile, the tool retains unknown events and reports plugin compatibility as unknown. With a profile, events not observed in the profile may be removed, except events 98, 159, 199, 201, 203, 212, and 213, which normal conversion always preserves. Explicitly selected safe-mode slots are the exception: their plugin block events are removed while their event 98 marker and global 159/199 events remain.
 - Plugin reports use **ready** (observed in the target profile, not guaranteed), **may reset** (settings are newer or unreadable), **missing** (not observed in the profile), and **unknown** (no profile); each status includes an explanation.
 - The tool does not translate arbitrary plugin settings, install missing plugins, or prove that a preset will sound identical. A profile is evidence about presets found during scanning, not a guarantee of compatibility.
 - It is not affiliated with Image-Line.

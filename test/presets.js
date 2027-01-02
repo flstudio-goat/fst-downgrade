@@ -68,4 +68,30 @@ function wrapperPreset(version, chunks) {
   return new Uint8Array(out.concat(body));
 }
 
-module.exports = { newerEq2: newerEq2, wrapperPreset: wrapperPreset };
+function mixerWithPlugins(names, options) {
+  options = options || {};
+  var body = [];
+  var text = '25.1.6.4997';
+  var version = [];
+  for (var i = 0; i < text.length; i++) version.push(text.charCodeAt(i));
+  version.push(0);
+  varEvent(199, version, body);
+  body.push(159, 133, 19, 0, 0);
+  body.push(31, 7);
+  names.forEach(function (name, index) {
+    varEvent(201, utf16(name), body);
+    varEvent(203, utf16(name + ' display'), body);
+    body.push(155, 1, 0, 0, 0);
+    body.push(128, 2, 0, 0, 0);
+    body.push(41, 3);
+    varEvent(212, [index, 0, 0, 0], body);
+    varEvent(213, index + 1 === options.malformedSlot ? [1, 0] : [1, 0, 0, 0, 9], body);
+    if (index + 1 !== options.omitMarker) body.push(98, index & 255, index >>> 8 & 255);
+  });
+  body.push(30, 8);
+  var out = [70, 76, 104, 100, 6, 0, 0, 0, 64, 0, 1, 0, 96, 0, 70, 76, 100, 116];
+  out.push(body.length & 255, body.length >>> 8 & 255, body.length >>> 16 & 255, body.length >>> 24 & 255);
+  return new Uint8Array(out.concat(body));
+}
+
+module.exports = { newerEq2: newerEq2, wrapperPreset: wrapperPreset, mixerWithPlugins: mixerWithPlugins };

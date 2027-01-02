@@ -354,6 +354,9 @@ pub struct Plugin {
     pub internal: String,
     pub name: String,
     pub slot: Option<u32>,
+    pub slot_range: Option<(usize, usize)>,
+    pub slot_removable: bool,
+    pub slot_issue: Option<String>,
     pub settings_version: Option<u32>,
     pub status: String,
     pub note: String,
@@ -544,9 +547,17 @@ fn collect_plugins(
 ) -> Vec<(Plugin, usize)> {
     let mut found: Vec<(Plugin, usize)> = Vec::new();
     let mut current: Option<usize> = None;
+    let mut block_start = None;
+    let mut state_count = 0usize;
+    let mut block_ambiguous = false;
     for (index, event) in preset.events.iter().enumerate() {
         match event.id {
             201 => {
+                if let Some(previous) = current {
+                    found[previous].0.slot_issue =
+                        Some("another plugin began before this block ended".into());
+                    block_ambiguous = true;
+                }
                 let internal = decode_text(event.data(bytes));
                 let name = profile
                     .and_then(|p| p.plugins.get(&internal))
@@ -561,6 +572,8 @@ fn collect_plugins(
                     index,
                 ));
                 current = Some(found.len() - 1);
+                block_start = Some(index);
+                state_count = 0;
             }
             203 if current.is_some() => {
                 let name = decode_text(event.data(bytes));
@@ -569,6 +582,7 @@ fn collect_plugins(
                 }
             }
             213 if current.is_some() => {
+                state_count += 1;
                 let plugin = &mut found[current.unwrap()].0;
                 if event.data_end - event.data_start >= 4 {
                     plugin.settings_version = read_u32(bytes, event.data_start).ok();
@@ -576,11 +590,34 @@ fn collect_plugins(
             }
             98 if preset.format == 64 => {
                 if let Some(i) = current.take() {
-                    found[i].0.slot = event.value.map(|v| v + 1);
+                    let plugin = &mut found[i].0;
+                    plugin.slot = event.value.map(|v| v + 1);
+                    if block_ambiguous {
+                        plugin.slot_issue =
+                            Some("another plugin began before this block ended".into());
+                    } else if let Some(start) = block_start {
+                        plugin.slot_range = Some((start, index));
+                        plugin.slot_removable = true;
+                        if state_count != 1
+                            || preset.events[start..index]
+                                .iter()
+                                .filter(|item| item.id == 213)
+                                .any(|item| item.data_end - item.data_start < 4)
+                        {
+                            plugin.slot_issue =
+                                Some("expected exactly one readable plugin state event".into());
+                        }
+                    }
                 }
+                block_start = None;
+                state_count = 0;
+                block_ambiguous = false;
             }
             _ => {}
         }
+    }
+    if let Some(i) = current {
+        found[i].0.slot_issue = Some("plugin block has no matching slot marker".into());
     }
 
     for (plugin, _) in &mut found {
@@ -610,6 +647,14 @@ fn collect_plugins(
                     }
                 },
             },
+        }
+        if let Some(issue) = &plugin.slot_issue {
+            if !plugin.note.is_empty() {
+                plugin.note.push(' ');
+            }
+            plugin.note.push_str("Safe removal unavailable: ");
+            plugin.note.push_str(issue);
+            plugin.note.push('.');
         }
     }
     found
@@ -641,6 +686,15 @@ fn wrapper_chunks_known(data: &[u8], known: &BTreeSet<u32>) -> bool {
 }
 
 pub fn convert(bytes: &[u8], target: &str, profile: Option<&Profile>) -> Result<Conversion> {
+    convert_with_slots(bytes, target, profile, &[])
+}
+
+pub fn convert_with_slots(
+    bytes: &[u8],
+    target: &str,
+    profile: Option<&Profile>,
+    drop_slots: &[u32],
+) -> Result<Conversion> {
     let target_parts = version_parts(target)?;
     let preset = parse(bytes)?;
     let from = source_version(&preset, bytes).unwrap_or_else(|| "unknown".into());
@@ -697,6 +751,38 @@ pub fn convert(bytes: &[u8], target: &str, profile: Option<&Profile>) -> Result<
     };
 
     let fix_eq = target_parts[0] < 24;
+    let mut drop_events = BTreeMap::new();
+    for slot in drop_slots {
+        let mut found = false;
+        for (plugin, _) in &plugins_with_states {
+            if plugin.slot == Some(*slot) {
+                found = true;
+                if let Some((start, end)) = plugin.slot_range.filter(|_| plugin.slot_removable) {
+                    if let Some(issue) = &plugin.slot_issue {
+                        warnings.push(format!(
+                            "Slot {slot} state appears malformed ({issue}); removing it because this slot was explicitly selected."
+                        ));
+                    }
+                    for (index, event) in preset.events.iter().enumerate().take(end).skip(start) {
+                        if !matches!(event.id, 159 | 199) {
+                            drop_events.insert(index, *slot);
+                        }
+                    }
+                } else {
+                    warnings.push(format!(
+                        "Slot {slot} was not removed because its plugin block boundaries are ambiguous."
+                    ));
+                }
+                break;
+            }
+        }
+        if !found {
+            warnings.push(format!(
+                "Slot {slot} was not removed because it could not be identified in this preset."
+            ));
+        }
+    }
+
     let needs_event_cleanup = fix_eq && preset.events.iter().any(|e| e.id == 169);
     let needs_eq_fix = fix_eq
         && plugins_with_states
@@ -712,8 +798,12 @@ pub fn convert(bytes: &[u8], target: &str, profile: Option<&Profile>) -> Result<
             .events
             .iter()
             .any(|e| LEGACY_STRIP_EVENTS.contains(&e.id));
-    let should_convert =
-        newer || needs_event_cleanup || needs_eq_fix || has_unknown || needs_legacy_cleanup;
+    let should_convert = newer
+        || needs_event_cleanup
+        || needs_eq_fix
+        || has_unknown
+        || needs_legacy_cleanup
+        || !drop_events.is_empty();
     if !should_convert {
         return Ok(Conversion {
             output: bytes.to_vec(),
@@ -736,6 +826,20 @@ pub fn convert(bytes: &[u8], target: &str, profile: Option<&Profile>) -> Result<
     let mut found_version = false;
     let mut changes = Vec::new();
     for (i, event) in preset.events.iter().enumerate() {
+        if let Some(slot) = drop_events.get(&i) {
+            remove.insert(event.id);
+            changes.push(EventChange {
+                event_index: i,
+                event_id: event.id,
+                action: "removed",
+                before: format!(
+                    "slot {slot}: {}",
+                    describe_event_data(event.id, event.data(bytes))
+                ),
+                after: None,
+            });
+            continue;
+        }
         if legacy_strip && LEGACY_STRIP_EVENTS.contains(&event.id) {
             remove.insert(event.id);
             changes.push(EventChange {
@@ -1281,6 +1385,53 @@ mod tests {
         output
     }
 
+    fn mixer_fixture() -> Vec<u8> {
+        fn var_event(body: &mut Vec<u8>, id: u8, data: &[u8]) {
+            body.push(id);
+            put_varint(data.len(), body);
+            body.extend(data);
+        }
+        let mut body = Vec::new();
+        var_event(&mut body, 199, b"25.1.6.4997\0");
+        body.push(159);
+        body.extend(4997u32.to_le_bytes());
+        body.extend([31, 7]);
+        for (index, name) in ["Alpha", "Beta", "Gamma"].into_iter().enumerate() {
+            var_event(
+                &mut body,
+                201,
+                &name
+                    .encode_utf16()
+                    .chain([0])
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            );
+            var_event(
+                &mut body,
+                203,
+                &format!("{name} display")
+                    .encode_utf16()
+                    .chain([0])
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            );
+            body.extend([155, 1, 0, 0, 0, 128, 2, 0, 0, 0, 41, 3]);
+            var_event(&mut body, 212, &[index as u8, 0, 0, 0]);
+            var_event(&mut body, 213, &[1, 0, 0, 0, 9]);
+            body.extend([98, index as u8, 0]);
+        }
+        body.extend([30, 8]);
+        let mut output = b"FLhd".to_vec();
+        output.extend(6u32.to_le_bytes());
+        output.extend(64u16.to_le_bytes());
+        output.extend(1u16.to_le_bytes());
+        output.extend(96u16.to_le_bytes());
+        output.extend(b"FLdt");
+        output.extend((body.len() as u32).to_le_bytes());
+        output.extend(body);
+        output
+    }
+
     #[test]
     fn parses_shared_fixture() {
         let bytes = fixture();
@@ -1390,6 +1541,88 @@ mod tests {
                 "event {id} was removed"
             );
         }
+    }
+
+    #[test]
+    fn safe_mode_drops_only_selected_slot_blocks_and_keeps_slot_markers() {
+        let bytes = mixer_fixture();
+        for slot in [1, 2, 3] {
+            let result = convert_with_slots(&bytes, "20.8.3.1574", None, &[slot]).unwrap();
+            let events = parse(&result.output).unwrap().events;
+            assert_eq!(events.iter().filter(|event| event.id == 201).count(), 2);
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|event| event.id == 98)
+                    .map(|event| event.value)
+                    .collect::<Vec<_>>(),
+                vec![Some(0), Some(1), Some(2)]
+            );
+            assert!(events.iter().any(|event| event.id == 31));
+            assert!(events.iter().any(|event| event.id == 30));
+            assert!(!result.removed_ids.contains(&98));
+            for id in [201, 203, 212, 213, 155, 128, 41] {
+                assert!(result
+                    .changes
+                    .iter()
+                    .any(|change| change.event_id == id && change.action == "removed"));
+            }
+            assert_eq!(events.iter().filter(|event| event.id == 212).count(), 2);
+        }
+    }
+
+    #[test]
+    fn safe_mode_reports_malformed_or_ambiguous_slots_before_removing() {
+        let mut malformed = mixer_fixture();
+        let state = parse(&malformed)
+            .unwrap()
+            .events
+            .into_iter()
+            .find(|event| event.id == 213)
+            .unwrap();
+        malformed[state.start + 1] = 2;
+        malformed.drain(state.data_start + 2..state.data_end);
+        let size = u32::from_le_bytes(malformed[18..22].try_into().unwrap()) - 3;
+        malformed[18..22].copy_from_slice(&size.to_le_bytes());
+        let result = convert_with_slots(&malformed, "20.8.3.1574", None, &[1]).unwrap();
+        assert!(result
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("appears malformed")));
+        assert_eq!(
+            parse(&result.output)
+                .unwrap()
+                .events
+                .iter()
+                .filter(|event| event.id == 201)
+                .count(),
+            2
+        );
+
+        let mut ambiguous = mixer_fixture();
+        let marker = parse(&ambiguous)
+            .unwrap()
+            .events
+            .into_iter()
+            .find(|event| event.id == 98)
+            .unwrap();
+        ambiguous.drain(marker.start..marker.end);
+        let size = u32::from_le_bytes(ambiguous[18..22].try_into().unwrap()) - 3;
+        ambiguous[18..22].copy_from_slice(&size.to_le_bytes());
+        let result = convert_with_slots(&ambiguous, "20.8.3.1574", None, &[2]).unwrap();
+        assert!(result
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("boundaries are ambiguous")));
+        assert_eq!(
+            parse(&result.output)
+                .unwrap()
+                .events
+                .iter()
+                .filter(|event| event.id == 201)
+                .count(),
+            3
+        );
     }
 
     #[test]

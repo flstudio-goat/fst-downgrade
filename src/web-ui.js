@@ -9,6 +9,7 @@
   var profileStatus = document.getElementById('profile-status');
   var dropTitle = document.getElementById('drop-title');
   var languageButton = document.getElementById('language-toggle');
+  var safeModeInput = document.getElementById('safe-mode');
   var targetInput = document.getElementById('target');
   var drop = document.getElementById('drop');
   var results = document.getElementById('results');
@@ -16,6 +17,7 @@
   var summary = document.getElementById('summary');
   var allButton = document.getElementById('download-all');
   var outputs = [];
+  var safeModeRefreshers = [];
   var profile = null;
   var profileDocument = null;
   var learningProfile = false;
@@ -45,6 +47,14 @@
       eventChanges: 'Before / after events', noEventChanges: 'No event changes',
       eventLabel: 'Event ', eventId: ' · ID ', removedEvent: 'removed',
       arrow: ' → ',
+      safeModeLabel: 'Enable safe mode (off by default)',
+      safeModeHint: 'Choose plugin slots to remove. Only missing slots are preselected when a profile is loaded; may reset and unknown plugins stay.',
+      removeSlot: 'Remove mixer slot ',
+      removeUnavailable: 'This slot cannot be removed safely because its block boundaries are ambiguous.',
+      malformedSlot: 'The plugin state appears malformed. Select this slot explicitly to remove it.',
+      ambiguousSlot: 'The plugin block boundaries are ambiguous; this slot cannot be removed safely.',
+      applySelected: 'Apply selected slot removals',
+      applyHint: 'Selected slots are not removed until you press this button.',
       status_ready: 'ready', status_may_reset: 'may reset', status_missing: 'missing', status_unknown: 'unknown',
       ready: 'Plugin and observed settings format appear compatible, but loading is not guaranteed.',
       may_reset: 'Settings may reset or fail to load in the target FL version.',
@@ -75,6 +85,14 @@
       eventChanges: 'Zdarzenia przed / po', noEventChanges: 'Brak zmian zdarzeń',
       eventLabel: 'Zdarzenie ', eventId: ' · ID ', removedEvent: 'usunięto',
       arrow: ' → ',
+      safeModeLabel: 'Włącz tryb bezpieczny (domyślnie wyłączony)',
+      safeModeHint: 'Wybierz sloty wtyczek do usunięcia. Po wczytaniu profilu wstępnie zaznaczone są tylko brakujące wtyczki; „może zresetować” i nieznane pozostają.',
+      removeSlot: 'Usuń slot miksera ',
+      removeUnavailable: 'Nie można bezpiecznie usunąć tego slotu, ponieważ granice bloku są niejednoznaczne.',
+      malformedSlot: 'Stan wtyczki może być uszkodzony. Zaznacz ten slot, aby go usunąć.',
+      ambiguousSlot: 'Granice bloku wtyczki są niejednoznaczne; nie można bezpiecznie usunąć tego slotu.',
+      applySelected: 'Zastosuj usuwanie wybranych slotów',
+      applyHint: 'Wybrane sloty nie zostaną usunięte, dopóki nie naciśniesz tego przycisku.',
       status_ready: 'gotowe', status_may_reset: 'może zresetować', status_missing: 'brak', status_unknown: 'nieznany',
       ready: 'Wtyczka i format ustawień zaobserwowano jako zgodne; wczytanie nie jest gwarantowane.',
       may_reset: 'Ustawienia mogą zostać zresetowane lub nie wczytać się w docelowej wersji FL.',
@@ -96,6 +114,9 @@
     try { localStorage.setItem('fst-downgrade-language', language); } catch (_) {}
   }
   languageButton.addEventListener('click', function () { setLanguage(language === 'en' ? 'pl' : 'en'); });
+  safeModeInput.addEventListener('change', function () {
+    safeModeRefreshers.forEach(function (refresh) { refresh(); });
+  });
   setLanguage(language);
   var savedTarget = '';
   try { savedTarget = localStorage.getItem('fst-downgrade-target') || ''; } catch (_) {}
@@ -178,7 +199,7 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
   function baseName(name) { return name.replace(/^.*[\\/]/, ''); }
-  function showCard(file, result, error) {
+  function showCard(file, result, error, bytes) {
     var card = document.createElement('article');
     card.className = 'card';
     text(card, 'h2', baseName(file.name));
@@ -188,35 +209,105 @@
       cards.appendChild(card);
       return;
     }
-    text(card, 'span', result.changed ? tr('convert') : tr('keep'), 'badge ' + (result.changed ? 'may_reset' : 'ready'));
-    text(card, 'span', 'FL ' + result.fromVersion + ' → ' + result.toVersion, 'badge');
-    if (result.removedIds.length) text(card, 'span', tr('removed') + result.removedIds.join(', '), 'badge may_reset');
-    var changesPanel = text(card, 'details', '', 'event-diff');
-    text(changesPanel, 'summary', tr('eventChanges') + ' (' + result.changes.length + ')');
-    if (!result.changes.length) {
-      text(changesPanel, 'p', tr('noEventChanges'));
-    } else {
-      var changeList = document.createElement('ul');
-      result.changes.forEach(function (change) {
-        var after = change.after === null ? tr('removedEvent') : change.after;
-        text(changeList, 'li', tr('eventLabel') + change.event_index + tr('eventId') + change.event_id + ': ' + change.before + tr('arrow') + after);
-      });
-      changesPanel.appendChild(changeList);
-    }
+    var pluginArea = text(card, 'div', '', 'plugin-list');
     var i;
+    var slotInputs = [];
     for (i = 0; i < result.plugins.length; i++) {
       var plugin = result.plugins[i];
-      var row = text(card, 'div', '', 'plugin');
+      var row = text(pluginArea, 'div', '', 'plugin');
       text(row, 'span', tr('status_' + plugin.status) + ' · ' + plugin.name, 'badge ' + plugin.status);
       if (plugin.note) text(row, 'p', tr(plugin.status));
+      if (plugin.slotIssue) text(row, 'p', tr(plugin.slotRemovable ? 'malformedSlot' : 'ambiguousSlot'), 'notice');
+      if (plugin.slot !== null && plugin.slot !== undefined) {
+        if (plugin.slotRemovable) {
+          var choice = text(pluginArea, 'label', '', 'slot-choice');
+          var slotInput = document.createElement('input');
+          slotInput.type = 'checkbox';
+          slotInput.checked = !!(profile && plugin.status === 'missing');
+          slotInput.disabled = !safeModeInput.checked;
+          slotInput.setAttribute('aria-label', tr('removeSlot') + plugin.slot + ' · ' + plugin.name);
+          choice.appendChild(slotInput);
+          text(choice, 'span', tr('removeSlot') + plugin.slot + ' · ' + plugin.name);
+          slotInputs.push({ input: slotInput, slot: plugin.slot });
+          slotInput.addEventListener('change', updateControlState);
+        } else {
+          text(pluginArea, 'p', tr('removeUnavailable'), 'notice');
+        }
+      }
     }
-    for (i = 0; i < result.warnings.length; i++) text(card, 'p', result.warnings[i], 'notice');
-    var stem = baseName(file.name).replace(/\.fst$/i, '');
-    var outName = result.changed ? stem + '_downgraded.fst' : baseName(file.name);
-    outputs.push({ name: outName, archiveName: file.fstArchivePath || file.webkitRelativePath || outName, data: result.output });
-    var actions = text(card, 'div', '', 'actions');
-    var button = text(actions, 'button', result.changed ? tr('downloadPreset') : tr('downloadOriginal'));
-    button.addEventListener('click', function () { download(outName, result.output); });
+    var outputRecord = { name: '', archiveName: '', data: result.output };
+    outputs.push(outputRecord);
+    var resultArea = text(card, 'div', '', 'conversion-result');
+    var applyButton = null;
+    var appliedSlots = [];
+    if (slotInputs.length) {
+      var safeActions = text(card, 'div', '', 'actions');
+      text(safeActions, 'p', tr('applyHint'), 'notice');
+      applyButton = text(safeActions, 'button', tr('applySelected'));
+      applyButton.disabled = true;
+      applyButton.addEventListener('click', applySelectedSlots);
+    }
+    function renderResult(current) {
+      resultArea.innerHTML = '';
+      text(resultArea, 'span', current.changed ? tr('convert') : tr('keep'), 'badge ' + (current.changed ? 'may_reset' : 'ready'));
+      text(resultArea, 'span', 'FL ' + current.fromVersion + ' → ' + current.toVersion, 'badge');
+      if (current.removedIds.length) text(resultArea, 'span', tr('removed') + current.removedIds.join(', '), 'badge may_reset');
+      var changesPanel = text(resultArea, 'details', '', 'event-diff');
+      text(changesPanel, 'summary', tr('eventChanges') + ' (' + current.changes.length + ')');
+      if (!current.changes.length) text(changesPanel, 'p', tr('noEventChanges'));
+      else {
+        var changeList = document.createElement('ul');
+        current.changes.forEach(function (change) {
+          var after = change.after === null ? tr('removedEvent') : change.after;
+          text(changeList, 'li', tr('eventLabel') + change.event_index + tr('eventId') + change.event_id + ': ' + change.before + tr('arrow') + after);
+        });
+        changesPanel.appendChild(changeList);
+      }
+      current.warnings.forEach(function (warning) { text(resultArea, 'p', warning, 'notice'); });
+      var stem = baseName(file.name).replace(/\.fst$/i, '');
+      outputRecord.name = current.changed ? stem + '_downgraded.fst' : baseName(file.name);
+      outputRecord.archiveName = file.fstArchivePath || file.webkitRelativePath || outputRecord.name;
+      outputRecord.data = current.output;
+      var actions = text(resultArea, 'div', '', 'actions');
+      var button = text(actions, 'button', current.changed ? tr('downloadPreset') : tr('downloadOriginal'));
+      button.addEventListener('click', function () { download(outputRecord.name, outputRecord.data); });
+    }
+    function selectedSlots() {
+      var selected = [];
+      if (safeModeInput.checked) slotInputs.forEach(function (item) { if (item.input.checked) selected.push(item.slot); });
+      return selected;
+    }
+    function updateControlState() {
+      slotInputs.forEach(function (item) { item.input.disabled = !safeModeInput.checked; });
+      if (applyButton) {
+        var selectedKey = selectedSlots().sort().join(',');
+        var appliedKey = appliedSlots.slice().sort().join(',');
+        applyButton.disabled = !safeModeInput.checked || selectedKey === appliedKey;
+      }
+    }
+    function applySelectedSlots() {
+      if (!safeModeInput.checked) return;
+      var selected = selectedSlots();
+      try {
+        renderResult(FstDowngrade.convert(bytes, targetInput.value, profile, selected));
+        appliedSlots = selected;
+        updateControlState();
+      }
+      catch (conversionError) { text(resultArea, 'p', conversionError.message || String(conversionError), 'notice'); }
+    }
+    function refreshSafeMode() {
+      updateControlState();
+      if (!safeModeInput.checked) {
+        try {
+          renderResult(FstDowngrade.convert(bytes, targetInput.value, profile, []));
+          appliedSlots = [];
+          updateControlState();
+        }
+        catch (conversionError) { text(resultArea, 'p', conversionError.message || String(conversionError), 'notice'); }
+      }
+    }
+    renderResult(result);
+    safeModeRefreshers.push(refreshSafeMode);
     cards.appendChild(card);
   }
   function processFiles(fileList) {
@@ -225,7 +316,7 @@
       file = fileList[i];
       if (/\.fst$/i.test(file.name)) files.push(file);
     }
-    cards.innerHTML = ''; outputs = []; results.hidden = false;
+    cards.innerHTML = ''; outputs = []; safeModeRefreshers = []; results.hidden = false;
     if (!files.length) { summary.textContent = tr('noPresets'); allButton.disabled = true; return; }
     if (learningProfile) {
       summary.textContent = tr('processing') + files.length + (files.length === 1 ? tr('presetOne') : tr('presetMany'));
@@ -265,12 +356,12 @@
     var pending = files.length, failed = 0, converted = 0;
     for (i = 0; i < files.length; i++) (function (current) {
       readFile(current, function (readError, bytes) {
-        if (readError) { failed++; showCard(current, null, readError); }
+        if (readError) { failed++;         showCard(current, null, readError); }
         else {
           try {
-            var result = FstDowngrade.convert(bytes, targetInput.value, profile);
+            var result = FstDowngrade.convert(bytes, targetInput.value, profile, []);
             if (result.changed) converted++;
-            showCard(current, result, null);
+            showCard(current, result, null, bytes);
           } catch (error) { failed++; showCard(current, null, error); }
         }
         pending--;

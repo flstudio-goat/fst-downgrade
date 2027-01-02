@@ -6,7 +6,7 @@ use std::{
 };
 
 use fst_downgrade::{
-    convert, installed_plugin_match, parse, platform_plugin_paths, scan_plugin_paths,
+    convert_with_slots, installed_plugin_match, parse, platform_plugin_paths, scan_plugin_paths,
     version_parts, Profile, ProfileBuilder, Result,
 };
 
@@ -25,6 +25,7 @@ Options:
   --inspect               List event IDs for the given preset(s); do not convert
   --dry-run               Show planned conversions without writing output
   --check-plugins         List VST, VST3, and AU plugins found in standard locations
+  --drop-slot <number>    Explicitly remove this mixer plugin slot (repeatable)
   -o, --out <folder>      Output folder (default: ./downgraded)
   -h, --help              Show this help
 
@@ -43,6 +44,7 @@ struct Args {
     inspect: bool,
     dry_run: bool,
     check_plugins: bool,
+    drop_slots: Vec<u32>,
     help: bool,
 }
 
@@ -69,6 +71,15 @@ fn parse_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Args
             Some("--inspect") => parsed.inspect = true,
             Some("--dry-run") => parsed.dry_run = true,
             Some("--check-plugins") => parsed.check_plugins = true,
+            Some("--drop-slot") => {
+                let value = next_text(&mut args, "--drop-slot")?;
+                let slot = value
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|slot| *slot > 0)
+                    .ok_or("--drop-slot requires a positive slot number.")?;
+                parsed.drop_slots.push(slot);
+            }
             Some(option) if option.starts_with('-') => {
                 return Err(format!("Unknown option {option}. Run --help."))
             }
@@ -275,7 +286,8 @@ fn run_conversion(args: Args) -> Result<()> {
                 inspected += 1;
                 return Ok(());
             }
-            let conversion = convert(&bytes, target, profile.as_ref())?;
+            let conversion =
+                convert_with_slots(&bytes, target, profile.as_ref(), &args.drop_slots)?;
             for plugin in &conversion.plugins {
                 if plugin.internal == "Fruity Wrapper" {
                     if let Some(installed) = installed_plugin_match(&plugin.name, &installed) {
@@ -412,6 +424,13 @@ mod tests {
                 .len(),
             1
         );
+        assert_eq!(
+            parse_args(["preset.fst", "--drop-slot", "2", "--drop-slot", "4"].map(Into::into))
+                .unwrap()
+                .drop_slots,
+            vec![2, 4]
+        );
+        assert!(parse_args(["preset.fst", "--drop-slot", "0"].map(Into::into)).is_err());
         assert!(parse_args(["--learn"].map(Into::into)).is_err());
         assert!(parse_args(["--unknown"].map(Into::into)).is_err());
         assert!(

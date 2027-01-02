@@ -6,7 +6,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const vm = require('node:vm');
 const FST = require('../src/fst-core.js');
-const { newerEq2, wrapperPreset } = require('./presets.js');
+const { newerEq2, wrapperPreset, mixerWithPlugins } = require('./presets.js');
 
 test('FL 25 EQ2 fixture targets FL 20.8.3, drops event 169, and relabels known v8 settings', () => {
   const input = newerEq2();
@@ -119,6 +119,68 @@ test('a learned profile never removes protected events', () => {
   const result = FST.convert(newerEq2(), '20.8.3.1574', profile);
   const ids = FST.parse(result.output).events.map((event) => event.id);
   for (const id of [159, 199, 201, 213]) assert.ok(ids.includes(id), 'event ' + id + ' was removed');
+});
+
+test('safe mode removes only selected mixer blocks and preserves their slot markers', () => {
+  const input = mixerWithPlugins(['Alpha', 'Beta', 'Gamma']);
+  const profile = {
+    known_event_ids: Object.fromEntries([31, 30, 98, 199, 159, 201, 203, 212, 213, 155, 128, 41].map((id) => [id, true])),
+    wrapper_chunk_ids: [], plugins: {}
+  };
+  const unchanged = FST.convert(input, '20.8.3.1574', profile);
+  assert.equal(FST.parse(unchanged.output).events.filter((event) => event.id === 201).length, 3);
+
+  for (const slot of [1, 2, 3]) {
+    const result = FST.convert(input, '20.8.3.1574', profile, [slot]);
+    const events = FST.parse(result.output).events;
+    assert.equal(events.filter((event) => event.id === 201).length, 2);
+    assert.deepEqual(events.filter((event) => event.id === 98).map((event) => event.value), [0, 1, 2]);
+    assert.ok(events.some((event) => event.id === 31));
+    assert.ok(events.some((event) => event.id === 30));
+    assert.ok(!result.removedIds.includes(98));
+    for (const eventId of [201, 203, 212, 213, 155, 128, 41]) {
+      assert.ok(result.changes.some((change) => change.event_id === eventId && change.action === 'removed'));
+    }
+    assert.equal(events.filter((event) => event.id === 212).length, 2);
+  }
+});
+
+test('safe mode requires explicit malformed-slot selection and refuses ambiguous boundaries', () => {
+  const profile = {
+    known_event_ids: Object.fromEntries([31, 30, 98, 199, 159, 201, 203, 212, 213, 155, 128, 41].map((id) => [id, true])),
+    wrapper_chunk_ids: [], plugins: {}
+  };
+  const malformed = mixerWithPlugins(['Alpha', 'Beta'], { malformedSlot: 1 });
+  const kept = FST.convert(malformed, '20.8.3.1574', profile);
+  assert.equal(FST.parse(kept.output).events.filter((event) => event.id === 201).length, 2);
+  const removed = FST.convert(malformed, '20.8.3.1574', profile, [1]);
+  assert.ok(removed.warnings.some((warning) => /appears malformed/.test(warning)));
+
+  const ambiguous = FST.convert(mixerWithPlugins(['Alpha', 'Beta'], { omitMarker: 1 }), '20.8.3.1574', profile, [2]);
+  assert.ok(ambiguous.warnings.some((warning) => /boundaries are ambiguous/.test(warning)));
+  assert.equal(FST.parse(ambiguous.output).events.filter((event) => event.id === 201).length, 2);
+});
+
+test('CLI slot selection matches JavaScript for first, middle, and last slots', (t) => {
+  const cli = cliPath();
+  if (!fs.existsSync(cli)) return t.skip('Build the Rust CLI before running cross-implementation parity tests.');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fst-safe-parity-'));
+  try {
+    const source = path.join(dir, 'mixer.fst');
+    const input = mixerWithPlugins(['Alpha', 'Beta', 'Gamma']);
+    fs.writeFileSync(source, input);
+    for (const slot of [1, 2, 3]) {
+      const output = path.join(dir, 'out-' + slot);
+      const run = spawnSync(cli, [source, '--fl', '20.8.3.1574', '--drop-slot', String(slot), '--out', output], { encoding: 'utf8' });
+      assert.equal(run.status, 0, run.stderr || run.stdout);
+      const actual = fs.readFileSync(path.join(output, 'mixer.fst'));
+      const expected = Buffer.from(FST.convert(input, '20.8.3.1574', null, [slot]).output);
+      assert.deepEqual(actual, expected);
+      assert.deepEqual(fs.readFileSync(source), Buffer.from(input));
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('Rust CLI and JavaScript core produce byte-identical fixture outputs', (t) => {
