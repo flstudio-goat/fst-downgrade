@@ -1,30 +1,98 @@
 # fst-downgrade
 
-**Open newer FL Studio presets (.fst) in an older FL Studio.**
-Helps when FL says a preset was saved in a newer version.
+Best-effort tools for preparing newer FL Studio `.fst` presets for an older FL Studio installation, including targets such as FL Studio 20.8.3. Preset events and plugin settings can change between FL versions; conversion does **not** guarantee that every preset or plugin will load or sound the same.
 
-## Download
-Get the file for your system from **Releases**.
+> **Warning:** Keep your original presets and test converted files in an empty FL Studio project. Plugin state may reset, fail to load, or be unavailable in the target version.
+
+## Downloads
+
+Choose the release asset for your system:
+
 - Windows: `fst-downgrade-windows.exe`
-- Mac (Intel): `fst-downgrade-mac-intel.tar.gz`
-- Mac (Apple Silicon): `fst-downgrade-mac-arm.tar.gz`
+- macOS Intel: `fst-downgrade-mac-intel.tar.gz`
+- macOS Apple Silicon: `fst-downgrade-mac-arm.tar.gz`
 
-The apps are not signed. Mac: right-click, then Open. Windows: More info, then Run anyway.
+The applications are unsigned. On macOS, Control-click the app and choose **Open**. On Windows, choose **More info**, then **Run anyway** if you trust the file.
 
-## Use
-1. Run the program.
-2. Enter your FL Studio version (Help > About), only once.
-3. Drag in a preset or a folder and press Enter.
-4. Load the `_downgraded.fst` file in FL. Originals stay untouched.
+## Command line
 
-## Limits
-Experimental. Plugin settings are not converted and missing plugins are not added.
-Test in an empty project.
+```text
+fst-downgrade <file-or-folder>... [options]
 
-## Report a problem
-Open an issue with the FL versions, the plugins, the error text and the `--inspect` output.
+Options:
+  --fl <version>          Target version, for example 20.8.3.1574
+  --profile <file>        Use a profile created with --learn
+  --learn <FL folder>     Scan a local FL Studio installation and save a profile
+  --learn <FL .app>       Scan an FL Studio macOS application bundle
+  --profile-out <file>    Profile output (default: fl-profile.json)
+  --inspect               List event IDs for the given preset(s); do not convert
+  --dry-run               Show planned conversions without writing output
+  -o, --out <folder>      Output folder (default: ./downgraded)
+  -h, --help              Show help
+```
 
-## Build from source
-    cargo build --release
+Folders are searched recursively. Dropping preset files or folders onto the executable passes them as command-line inputs on supported desktops. Converted files go into the output folder with their folder structure preserved; unchanged files are copied there too. The tool never overwrites source presets or existing output files.
 
-Not affiliated with Image-Line.
+Example:
+
+```sh
+fst-downgrade "./My presets" --fl 20.8.3.1574 --dry-run
+fst-downgrade "./My presets" --fl 20.8.3.1574 --profile fl-profile.json --out ./FL20
+```
+
+### Learn a local profile
+
+`--learn` scans `.fst` files in the selected FL Studio folder or `.app` bundle. It records observed event IDs, plugin names, the largest observed settings version for each plugin, and Fruity Wrapper chunk IDs. It does not inspect installed plugin binaries or verify that FL Studio can load a preset.
+
+```sh
+fst-downgrade --learn "/Applications/FL Studio.app" --profile-out fl-profile.json
+fst-downgrade "./My presets" --fl 20.8.3.1574 --profile fl-profile.json
+```
+
+Pass `--fl` with `--learn` if you want the profile to record the scanned FL version. The profile is local JSON; it contains observed preset metadata, not preset file contents.
+
+## Offline web app
+
+Open [`index.html`](index.html) directly in a browser. It is a single-file app: there are no external scripts, fonts, services, or uploads. Drag in `.fst` files or a folder, select an optional learned profile, and download converted presets individually or together as a ZIP. The target FL version is remembered in that browser's local storage.
+
+The page uses browser APIs available in macOS 10.13-era browsers. Folder selection and folder drag-and-drop depend on browser support; individual `.fst` selection remains available. No browser compatibility matrix has been verified on physical macOS 10.13 systems.
+
+### Screenshot
+
+<!-- Screenshot placeholder: add a verified screenshot after browser QA. -->
+
+## Conversion behavior and limits
+
+- The output FL version is relabelled to the requested target; the build event is updated when the target includes a build number. For targets below FL 24, event 169 is removed and Fruity Parametric EQ 2 settings v8 are relabelled v7 only when the state matches the known 354-byte layout.
+- When downgrading across FL major versions, the tool retains the existing legacy cleanup for events 28, 37, 41, and 42.
+- Fruity Wrapper settings v11/v12 are relabelled v10 only when every chunk is known to the loaded profile (or the built-in conservative chunk set) and the chunk stream is well-formed. Unknown or malformed chunks are retained with a warning.
+- Without a learned profile, the tool retains unknown events and reports plugin compatibility as unknown. With a profile, events not observed in the profile may be removed, except events 98, 159, 199, 201, 203, 212, and 213, which are always preserved.
+- The tool does not translate arbitrary plugin settings, install missing plugins, or prove that a preset will sound identical. A profile is evidence about presets found during scanning, not a guarantee of compatibility.
+- It is not affiliated with Image-Line.
+
+### Tested plugins
+
+This table stays empty until each plugin has been verified by opening converted presets in FL Studio.
+
+| Plugin | Source FL | Target FL | Verification |
+|---|---|---|---|
+
+## Build and tests
+
+Rust has no third-party crate dependencies. Node.js is used only for the browser-core parity tests and web bundle generation.
+
+```sh
+cargo test
+cargo build --release
+cargo build
+node --test test/core.test.js
+node scripts/build-web.js
+```
+
+The shared synthetic fixtures assert byte-for-byte identical output from the Rust CLI, the JavaScript core, and the converter embedded in `index.html`. CI runs the tests on Windows, macOS Intel, and an Apple Silicon cross-compile from macOS Intel.
+
+## Credits and license
+
+Compatibility research also consulted [cryst4lpepsi/fst-downgrader](https://github.com/cryst4lpepsi/fst-downgrader), Copyright (c) 2026 cryst4lpepsi, MIT licensed. No source code from that project is included here.
+
+This project is distributed under the MIT License; see [LICENSE](LICENSE).

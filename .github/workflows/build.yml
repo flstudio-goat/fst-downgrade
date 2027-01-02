@@ -29,6 +29,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test
         run: cargo test
+      - name: Build CLI for parity tests
+        run: cargo build
+      - name: JavaScript and CLI parity tests
+        run: node --test test/core.test.js
+      - name: Verify offline web app bundle
+        run: |
+          node scripts/build-web.js
+          git diff --exit-code -- index.html
       - name: Build macOS Intel release binary
         if: matrix.package == 'mac-intel'
         env:

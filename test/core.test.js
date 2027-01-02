@@ -1,0 +1,159 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const vm = require('node:vm');
+const FST = require('../src/fst-core.js');
+const { newerEq2, wrapperPreset } = require('./presets.js');
+
+test('FL 25 EQ2 fixture targets FL 20.8.3, drops event 169, and relabels known v8 settings', () => {
+  const input = newerEq2();
+  const result = FST.convert(input, '20.8.3.1574');
+  assert.equal(result.fromVersion, '25.1.6.4997');
+  assert.equal(result.toVersion, '20.8.3.1574');
+  assert.deepEqual(result.removedIds, [28, 169]);
+  assert.equal(result.settingsFixed, 1);
+  const parsed = FST.parse(result.output);
+  assert.equal(parsed.events.some((event) => event.id === 169), false);
+  assert.deepEqual(parsed.events.filter((event) => [98, 159, 199, 201, 203, 212, 213].includes(event.id)).map((e) => e.id), [199, 159, 201, 213]);
+});
+
+test('FL 24+ target keeps event 169 and does not relabel EQ2', () => {
+  const result = FST.convert(newerEq2(), '24.1.1.1');
+  assert.deepEqual(result.removedIds, [28]);
+  assert.equal(result.settingsFixed, 0);
+  assert.ok(FST.parse(result.output).events.some((event) => event.id === 169));
+});
+
+test('Fruity Wrapper 11 and 12 are relabelled only for fully known chunks', () => {
+  const known = FST.convert(wrapperPreset(12, [1, 2]), '20.8.3.1574');
+  assert.equal(known.wrappersFixed, 1);
+  const state = FST.parse(known.output).events.find((event) => event.id === 213);
+  assert.equal(known.output[state.dataStart], 10);
+  const unknown = FST.convert(wrapperPreset(11, [1, 99]), '20.8.3.1574');
+  assert.equal(unknown.wrappersFixed, 0);
+  assert.match(unknown.warnings.join(' '), /unknown or malformed chunks/);
+});
+
+test('profiles report unfamiliar plugins and may supply learned wrapper chunk IDs', () => {
+  const profile = {
+    known_event_ids: { 159: true, 199: true, 201: true, 203: true, 213: true },
+    wrapper_chunk_ids: [99],
+    plugins: { 'Fruity Wrapper': { name: 'Fruity Wrapper', settings_version: 12 } }
+  };
+  const result = FST.convert(wrapperPreset(12, [99]), '20.8.3.1574', profile);
+  assert.equal(result.wrappersFixed, 1);
+  assert.equal(result.plugins[0].status, 'ok');
+  const noWrapper = FST.convert(wrapperPreset(12, [99]), '20.8.3.1574', {
+    known_event_ids: { 159: true, 199: true, 201: true, 203: true, 213: true },
+    wrapper_chunk_ids: [], plugins: {}
+  });
+  assert.equal(noWrapper.plugins[0].status, 'missing');
+  assert.equal(noWrapper.wrappersFixed, 0);
+});
+
+test('a learned profile never removes protected events', () => {
+  const profile = { known_event_ids: { 159: true, 199: true }, wrapper_chunk_ids: [], plugins: {} };
+  const result = FST.convert(newerEq2(), '20.8.3.1574', profile);
+  const ids = FST.parse(result.output).events.map((event) => event.id);
+  for (const id of [159, 199, 201, 213]) assert.ok(ids.includes(id), 'event ' + id + ' was removed');
+});
+
+test('Rust CLI and JavaScript core produce byte-identical fixture outputs', (t) => {
+  const cli = cliPath();
+  if (!fs.existsSync(cli)) return t.skip('Build the Rust CLI before running cross-implementation parity tests.');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fst-parity-'));
+  try {
+    const source = path.join(dir, 'source.fst');
+    const output = path.join(dir, 'out');
+    fs.writeFileSync(source, newerEq2());
+    const run = spawnSync(cli, [source, '--fl', '20.8.3.1574', '--out', output], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+    const actual = fs.readFileSync(path.join(output, 'source.fst'));
+    const expected = Buffer.from(FST.convert(newerEq2(), '20.8.3.1574').output);
+    assert.deepEqual(actual, expected);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CLI learns a profile by scanning an FL preset folder', (t) => {
+  const cli = cliPath();
+  if (!fs.existsSync(cli)) return t.skip('Build the Rust CLI before running profile integration tests.');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fst-learn-'));
+  try {
+    const install = path.join(dir, 'FL Studio');
+    const presets = path.join(install, 'Presets');
+    fs.mkdirSync(presets, { recursive: true });
+    fs.writeFileSync(path.join(presets, 'eq.fst'), newerEq2());
+    const profilePath = path.join(dir, 'learned.json');
+    const learn = spawnSync(cli, ['--learn', install, '--profile-out', profilePath], { encoding: 'utf8' });
+    assert.equal(learn.status, 0, learn.stderr || learn.stdout);
+    const profile = JSON.parse(fs.readFileSync(profilePath, 'utf8'));
+    assert.equal(profile.preset_count, 1);
+    assert.ok(profile.known_event_ids.includes(169));
+    assert.equal(profile.plugins[0].internal, 'Fruity Parametric EQ 2');
+    assert.equal(profile.plugins[0].settings_version, 8);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CLI recursively converts folders without changing sources and supports dry-run', (t) => {
+  const cli = cliPath();
+  if (!fs.existsSync(cli)) return t.skip('Build the Rust CLI before running CLI integration tests.');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fst-folder-'));
+  try {
+    const sourceDir = path.join(dir, 'presets');
+    const nested = path.join(sourceDir, 'nested');
+    const source = path.join(nested, 'chain.fst');
+    const out = path.join(dir, 'out');
+    fs.mkdirSync(nested, { recursive: true });
+    const original = Buffer.from(newerEq2());
+    fs.writeFileSync(source, original);
+    let run = spawnSync(cli, [sourceDir, '--fl', '20.8.3.1574', '--out', out], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+    const converted = fs.readFileSync(path.join(out, 'presets', 'nested', 'chain.fst'));
+    assert.deepEqual(converted, Buffer.from(FST.convert(newerEq2(), '20.8.3.1574').output));
+    assert.deepEqual(fs.readFileSync(source), original);
+
+    run = spawnSync(cli, [sourceDir, '--fl', '20.8.3.1574', '--out', out], { encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    assert.deepEqual(fs.readFileSync(path.join(out, 'presets', 'nested', 'chain.fst')), converted);
+
+    const dryRunOut = path.join(dir, 'dry');
+    run = spawnSync(cli, [sourceDir, '--fl', '20.8.3.1574', '--out', dryRunOut, '--dry-run'], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+    assert.equal(fs.existsSync(dryRunOut), false);
+
+    run = spawnSync(cli, [source, '--inspect', '--out', path.join(dir, 'inspect')], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+    assert.match(run.stdout, /1 preset\(s\) inspected/);
+    assert.equal(fs.existsSync(path.join(dir, 'inspect')), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('standalone index.html embeds the matching converter with no external scripts', () => {
+  const html = fs.readFileSync('index.html', 'utf8');
+  const scripts = Array.from(html.matchAll(/<script>\s*([\s\S]*?)<\/script>/g));
+  assert.equal(scripts.length, 2);
+  assert.doesNotMatch(html, /<script[^>]+src=/i);
+  const window = {};
+  vm.runInNewContext(scripts[0][1], { window });
+  const webResult = window.FstDowngrade.convert(newerEq2(), '20.8.3.1574');
+  const coreResult = FST.convert(newerEq2(), '20.8.3.1574');
+  assert.deepEqual(Buffer.from(webResult.output), Buffer.from(coreResult.output));
+});
+
+test('offline core rejects malformed input', () => {
+  assert.throws(() => FST.convert(new Uint8Array([1, 2, 3]), '20.8.3.1574'), /not an FL Studio preset/);
+});
+
+function cliPath() {
+  const cliName = process.platform === 'win32' ? 'fst-downgrade.exe' : 'fst-downgrade';
+  return path.resolve('target', 'debug', cliName);
+}
