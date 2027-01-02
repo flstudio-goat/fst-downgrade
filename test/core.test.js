@@ -161,6 +161,19 @@ test('safe mode requires explicit malformed-slot selection and refuses ambiguous
   assert.equal(FST.parse(ambiguous.output).events.filter((event) => event.id === 201).length, 2);
 });
 
+test('bug reports contain compatibility metadata without paths or preset state', () => {
+  const input = mixerWithPlugins(['C:\\Users\\sample\\Plugins\\Private Synth']);
+  const result = FST.convert(input, '20.8.3.1574');
+  const report = FST.createReport(input, result);
+  assert.equal(report.source_version, '25.1.6.4997');
+  assert.equal(report.target_version, '20.8.3.1574');
+  assert.deepEqual(report.event_ids, FST.parse(input).events.map((event) => event.id));
+  assert.equal(report.plugins[0].name, '[name omitted]');
+  assert.ok(report.changes.every((change) => Object.keys(change).sort().join(',') === 'action,event_id,event_index'));
+  const serialized = JSON.stringify(report);
+  assert.doesNotMatch(serialized, /C:\\\\Users|audio|path|before|after|output|filename|preset_bytes/i);
+});
+
 test('CLI slot selection matches JavaScript for first, middle, and last slots', (t) => {
   const cli = cliPath();
   if (!fs.existsSync(cli)) return t.skip('Build the Rust CLI before running cross-implementation parity tests.');
@@ -266,6 +279,7 @@ test('standalone index.html embeds the matching converter with no external scrip
   assert.equal(scripts.length, 2);
   assert.doesNotMatch(html, /<script[^>]+src=/i);
   assert.match(html, /language-toggle/);
+  assert.match(html, /Export report \(no paths or preset data\)/);
   assert.match(html, /Wtyczka i format ustawień zaobserwowano jako zgodne/);
   const window = {};
   vm.runInNewContext(scripts[0][1], { window });

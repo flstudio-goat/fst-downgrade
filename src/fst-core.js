@@ -277,6 +277,34 @@
     for (i = 0; i < chunks.length; i++) { output.set(chunks[i], at); at += chunks[i].length; }
     return output;
   }
+  function createReport(input, result) {
+    function safeVersion(version) {
+      return typeof version === 'string' && /^\d+(?:\.\d+){2,3}$/.test(version) ? version : 'unknown';
+    }
+    function safePluginName(name) {
+      if (typeof name !== 'string' || /[\\/]/.test(name)) return '[name omitted]';
+      return name.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 128);
+    }
+    var preset = parse(input);
+    return {
+      schema_version: 1,
+      source_version: safeVersion(result.fromVersion),
+      target_version: safeVersion(result.toVersion),
+      kind: result.kind,
+      plugins: result.plugins.map(function (plugin) {
+        return {
+          name: safePluginName(plugin.name),
+          status: plugin.status,
+          settings_version: plugin.settingsVersion,
+          slot: plugin.slot
+        };
+      }),
+      event_ids: preset.events.map(function (event) { return event.id; }),
+      changes: result.changes.map(function (change) {
+        return { event_index: change.event_index, event_id: change.event_id, action: change.action };
+      })
+    };
+  }
   function convert(input, target, profile, dropSlots) {
     target = target || '20.8.3.1574';
     var targetVersion = versionParts(target), preset = parse(input), bytes = input;
@@ -426,7 +454,10 @@
     };
   }
 
-  var api = { parse: parse, convert: convert, learnProfile: learnProfile, versionParts: versionParts, zip: zip };
+  var api = {
+    parse: parse, convert: convert, learnProfile: learnProfile, versionParts: versionParts,
+    createReport: createReport, zip: zip
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FstDowngrade = api;
 }(typeof window !== 'undefined' ? window : this));

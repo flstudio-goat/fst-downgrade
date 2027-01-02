@@ -55,6 +55,7 @@
       ambiguousSlot: 'The plugin block boundaries are ambiguous; this slot cannot be removed safely.',
       applySelected: 'Apply selected slot removals',
       applyHint: 'Selected slots are not removed until you press this button.',
+      exportReport: 'Export report (no paths or preset data)',
       status_ready: 'ready', status_may_reset: 'may reset', status_missing: 'missing', status_unknown: 'unknown',
       ready: 'Plugin and observed settings format appear compatible, but loading is not guaranteed.',
       may_reset: 'Settings may reset or fail to load in the target FL version.',
@@ -93,6 +94,7 @@
       ambiguousSlot: 'Granice bloku wtyczki są niejednoznaczne; nie można bezpiecznie usunąć tego slotu.',
       applySelected: 'Zastosuj usuwanie wybranych slotów',
       applyHint: 'Wybrane sloty nie zostaną usunięte, dopóki nie naciśniesz tego przycisku.',
+      exportReport: 'Eksportuj raport (bez ścieżek i danych presetu)',
       status_ready: 'gotowe', status_may_reset: 'może zresetować', status_missing: 'brak', status_unknown: 'nieznany',
       ready: 'Wtyczka i format ustawień zaobserwowano jako zgodne; wczytanie nie jest gwarantowane.',
       may_reset: 'Ustawienia mogą zostać zresetowane lub nie wczytać się w docelowej wersji FL.',
@@ -271,6 +273,11 @@
       var actions = text(resultArea, 'div', '', 'actions');
       var button = text(actions, 'button', current.changed ? tr('downloadPreset') : tr('downloadOriginal'));
       button.addEventListener('click', function () { download(outputRecord.name, outputRecord.data); });
+      var reportButton = text(actions, 'button', tr('exportReport'), 'secondary');
+      reportButton.addEventListener('click', function () {
+        var report = FstDowngrade.createReport(bytes, current);
+        download('fst-downgrade-report.json', JSON.stringify(report, null, 2), 'application/json');
+      });
     }
     function selectedSlots() {
       var selected = [];
